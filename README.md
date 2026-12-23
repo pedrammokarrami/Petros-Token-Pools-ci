@@ -1,0 +1,177 @@
+# Petros Token Pools
+
+An independent, OpenAI-compatible **AI API provider**. Send a chat request, get
+the model's answer — streaming or not — from a pool of free AI provider
+accounts managed securely on the server. Customers never see or hold provider
+keys; they configure a Base URL and their own Petros API key in any OpenAI
+SDK.
+
+```
+POST https://api.example.com/v1/chat/completions
+Authorization: Bearer pk_live_...
+Content-Type: application/json
+
+{"model":"petros-auto","messages":[{"role":"user","content":"Hello Petros"}]}
+```
+
+Not a token-issuance or token-management system: there is no credential
+issuing flow, no per-request token pool product, and no vault UI. A consumer
+needs only this API.
+
+## Features
+
+- **OpenAI-compatible API**: `POST /v1/chat/completions` (streaming SSE and
+  non-streaming), `GET /v1/models`, system/user/assistant messages, model
+  selection, `temperature`, `max_tokens`, exact usage metadata, standard HTTP
+  status codes and OpenAI-shaped error bodies.
+- **Provider pool** (`app/providers.py`, `app/pool.py`): DeepSeek and NVIDIA
+  behind one interface, automatic provider selection on `petros-auto`, real
+  failover before the first byte, per-model circuit breakers with cooldown and
+  recovery, provider timeouts and rate-limit handling, and a registry that is
+  extensible without changing the architecture (`docs/PROVIDERS.md`).
+- **No duplicate work on retry**: distinct candidate chain (one call per
+  model), optional `Idempotency-Key` replay for non-streaming requests,
+  request/response deduplication across retries.
+- **Exact usage and cost**: every request records the provider's exact token
+  usage, a cost computed from configured rates (defaults 0.0 on free tiers),
+  provider/model counters and the last 50 requests. Operator-only views:
+  `GET /admin/usage`, `GET /admin/health` (`X-Admin-Token`, fail-closed).
+- **Persistence**: with Redis (`PETROS_REDIS_URL`, included in Compose)
+  the usage ledger, health/circuit state, rate-limit windows and idempotency
+  records survive a service restart and a container redeploy.
+- **Security**: provider keys stay in server environment variables and are
+  sent only in the upstream `Authorization` header; consumer authentication is
+  a standard Bearer API key list; logs and responses never contain keys or
+  message content; errors are sanitized.
+- **Deployment**: Dockerfile, Docker Compose (API + Redis), Nginx HTTPS/SSE
+  reverse-proxy snippet, Linux install guide, health check.
+
+## Quick start (Docker Compose)
+
+```bash
+cp .env.example .env
+# edit .env: PETROS_API_KEYS, PETROS_ADMIN_TOKEN, PETROS_NVIDIA_API_KEY, PETROS_DEEPSEEK_API_KEY
+docker compose up -d --build
+curl -fsS http://127.0.0.1:8080/health
+```
+
+Call it:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer $PETROS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"petros-auto","messages":[{"role":"user","content":"Hello Petros"}]}'
+```
+
+Streaming:
+
+```bash
+curl -N -s http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer $PETROS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"petros-auto","stream":true,"messages":[{"role":"user","content":"Hello Petros"}]}'
+```
+
+## Use it from the standard OpenAI SDKs
+
+Only the Base URL and the Petros API key change:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="https://api.example.com/v1", api_key="pk_live_...")
+answer = client.chat.completions.create(
+    model="petros-auto",
+    messages=[{"role": "user", "content": "Hello Petros"}],
+)
+print(answer.choices[0].message.content)
+```
+
+```js
+import OpenAI from 'openai';
+
+const client = new OpenAI({ baseURL: 'https://api.example.com/v1', apiKey: 'pk_live_...' });
+const answer = await client.chat.completions.create({
+  model: 'petros-auto',
+  messages: [{ role: 'user', content: 'Hello Petros' }],
+});
+console.log(answer.choices[0].message.content);
+```
+
+Raw `fetch`, cURL and Python `httpx` examples are in
+[`examples/`](./examples/).
+
+## Models
+
+`GET /v1/models` returns the OpenAI list with:
+
+- `petros-auto` — automatic routing across every configured provider and its
+  verified models, with failover;
+- the verified models of the configured providers: the 7 NVIDIA models
+  verified by a real call on 2026-12-22 (see `app/providers.py`:
+  `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`,
+  `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3.5-super-vl-120b-a12b`,
+  `qwen/qwen4-35b-a3b`, `poolside/laguna-xs-2.1`,
+  `thinkingmachines/inkling-2-small`) and the configured DeepSeek model
+  (`deepseek-flash` by default).
+
+No provider or model is marked verified without a real call. Live health is
+tracked per request and per model (circuit state) and shown only on the
+operator endpoint `GET /admin/health`.
+
+## API summary
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/v1/chat/completions` | Bearer API key | Chat completion (non-streaming and `stream: true` SSE) |
+| GET | `/v1/models` | Bearer API key | OpenAI-style model list |
+| GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
+| GET | `/admin/usage` | `X-Admin-Token` | Exact usage, cost and recent requests (operator) |
+| GET | `/admin/health` | `X-Admin-Token` | Providers, keys configured, per-model circuits (operator) |
+| GET | `/` | public | Service index |
+
+Full request/response shapes, parameters and error codes: [`docs/API.md`](./docs/API.md).
+
+## Configuration
+
+All settings are environment variables (`PETROS_*`); see
+[`.env.example`](./.env.example). The essentials:
+
+| Variable | Meaning |
+|---|---|
+| `PETROS_API_KEYS` | Comma-separated customer API keys. Empty = 401 fail-closed in production (development + `PETROS_ALLOW_ANONYMOUS=true` is the only exception) |
+| `PETROS_ADMIN_TOKEN` | Operator token for `/admin/*`; empty = fail-closed |
+| `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY` | Provider keys (server-side only). Empty disables that provider |
+| `PETROS_REDIS_URL` | Persistent state; Compose provides a Redis service |
+| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `deepseek,nvidia`) |
+| `PETROS_RATE_LIMIT_PER_MINUTE` | Per-API-key rate limit (0 = unlimited) |
+| `PETROS_*_USD_PER_1M` | Optional real token rates for the recorded cost (defaults 0.0 = free tier) |
+
+## Deployment
+
+- [docs/DEPLOY.md](./docs/DEPLOY.md) — Linux server install with Docker Compose,
+  Nginx HTTPS reverse proxy (streaming-safe), health checks, upgrades, backup
+  and recovery.
+- `.github/workflows/ci.yml` — offline tests, Redis persistence tests, a real
+  Docker deployment smoke test with container recreation, and the live
+  provider acceptance job (runs only when repository secrets are set).
+- Live provider acceptance is honest: with no `NVIDIA_API_KEY` /
+  `DEEPSEEK_API_KEY` it reports `[SKIPPED]` and never fabricates a result.
+
+## Repository layout
+
+```
+app/
+  main.py        FastAPI app, OpenAI-compatible routes, auth, error handlers
+  pool.py        routing, failover, streaming hub, circuits, usage ledger
+  providers.py   OpenAI-compatible provider clients + verified NVIDIA registry
+  store.py       Redis-backed state with in-memory fallback
+  config.py      PETROS_* settings
+  utils.py       secret redaction helpers
+tests/           offline API/streaming/security tests, Redis persistence tests, local stub upstream
+scripts/         docker_smoke.py (deployment + restart persistence), live_acceptance.py (real providers)
+examples/        curl, Python (OpenAI SDK and httpx), JavaScript
+docs/            API, deployment, providers, architecture, security
+deploy/nginx/    HTTPS reverse proxy snippet with SSE buffering off
+```

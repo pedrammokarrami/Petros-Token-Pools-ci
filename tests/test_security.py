@@ -1,0 +1,113 @@
+"""Authentication, admin gate and secret-hygiene regression tests."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from conftest import ADMIN, ADMIN_TOKEN, API_KEY, AUTH, DEEPSEEK_KEY, NVIDIA_KEY
+
+
+def _chat(client: Any, headers: dict[str, str]) -> Any:
+    return client.post(
+        "/v1/chat/completions",
+        json={"model": "deepseek-flash", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 16},
+        headers=headers,
+    )
+
+
+def test_api_key_is_required_and_compared_safely(stub: Any, api: Any) -> None:
+    with api.open() as client:
+        missing = client.get("/v1/models")
+        assert missing.status_code == 401
+        assert missing.json()["error"]["code"] == "invalid_api_key"
+        assert missing.json()["error"]["type"] == "invalid_request_error"
+        wrong = client.get("/v1/models", headers={"Authorization": "Bearer sk-wrong-key"})
+        assert wrong.status_code == 401
+        assert wrong.json()["error"]["code"] == "invalid_api_key"
+        bad_scheme = client.get("/v1/models", headers={"Authorization": f"Token {API_KEY}"})
+        assert bad_scheme.status_code == 401
+        chat_missing = _chat(client, {})
+        assert chat_missing.status_code == 401
+        assert stub.requests == []
+        assert client.get("/v1/models", headers=AUTH).status_code == 200
+
+
+def test_no_api_keys_configured_fails_closed_in_production(stub: Any, api: Any) -> None:
+    with api.open(PETROS_API_KEYS="") as client:
+        response = client.get("/v1/models", headers=AUTH)
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "api_key_not_configured"
+    with api.open(PETROS_API_KEYS="", PETROS_ENVIRONMENT="development") as client:
+        assert client.get("/v1/models", headers=AUTH).status_code == 401
+    with api.open(
+        PETROS_API_KEYS="",
+        PETROS_ENVIRONMENT="development",
+        PETROS_ALLOW_ANONYMOUS="true",
+    ) as client:
+        assert client.get("/v1/models").status_code == 200
+
+
+def test_admin_endpoints_need_the_admin_token_and_fail_closed(stub: Any, api: Any) -> None:
+    with api.open() as client:
+        for path in ("/admin/usage", "/admin/health"):
+            missing = client.get(path)
+            assert missing.status_code == 401
+            assert missing.json()["error"]["code"] == "admin_token_required"
+            wrong = client.get(path, headers={"X-Admin-Token": "wrong-admin"})
+            assert wrong.status_code == 403
+            assert wrong.json()["error"]["code"] == "admin_token_rejected"
+            # a consumer API key is not an admin credential
+            consumer = client.get(path, headers=AUTH)
+            assert consumer.status_code == 401
+            allowed = client.get(path, headers=ADMIN)
+            assert allowed.status_code == 200
+    with api.open(PETROS_ADMIN_TOKEN="") as client:
+        closed = client.get("/admin/usage", headers=ADMIN)
+        assert closed.status_code == 401
+        assert closed.json()["error"]["code"] == "admin_token_not_configured"
+    with api.open() as client:
+        # the admin token is not a consumer API key
+        as_bearer = client.get("/v1/models", headers={"Authorization": f"Bearer {ADMIN_TOKEN}"})
+        assert as_bearer.status_code == 401
+
+
+def test_no_secret_reaches_responses_logs_or_health(stub: Any, api: Any, caplog: Any) -> None:
+    caplog.set_level(logging.DEBUG)
+    with api.open() as client:
+        chat = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "petros-auto",
+                "messages": [{"role": "user", "content": "tell me nothing secret"}],
+                "max_tokens": 32,
+            },
+            headers=AUTH,
+        )
+        assert chat.status_code == 200, chat.text
+        models = client.get("/v1/models", headers=AUTH)
+        health = client.get("/health")
+        admin_usage = client.get("/admin/usage", headers=ADMIN)
+        admin_health = client.get("/admin/health", headers=ADMIN)
+        texts = [
+            chat.text,
+            models.text,
+            health.text,
+            admin_usage.text,
+            admin_health.text,
+        ]
+        for secret in (API_KEY, ADMIN_TOKEN, NVIDIA_KEY, DEEPSEEK_KEY):
+            for text in texts:
+                assert secret not in text
+        assert "nvapi-" not in " ".join(texts)
+        assert "sk-deepseek" not in " ".join(texts)
+        # the key was still sent to the chosen upstream in its Authorization header
+        assert any(
+            item["authorization"] in (f"Bearer {DEEPSEEK_KEY}", f"Bearer {NVIDIA_KEY}")
+            for item in stub.requests
+        )
+    app_log = "\n".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("app.")
+    )
+    for secret in (API_KEY, ADMIN_TOKEN, NVIDIA_KEY, DEEPSEEK_KEY):
+        assert secret not in app_log

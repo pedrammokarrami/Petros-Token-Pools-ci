@@ -1,0 +1,226 @@
+# Petros Token Pools — API reference
+
+Base URL: `https://api.example.com` (or your own server). All `/v1` routes use
+standard Bearer API-key authentication:
+
+```
+Authorization: Bearer <your Petros API key>
+```
+
+## `POST /v1/chat/completions`
+
+OpenAI-compatible chat completions. Streaming (SSE) and non-streaming are both
+supported.
+
+### Request body
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `model` | string | no | `petros-auto` (default) routes across configured providers with failover; a concrete model id from `/v1/models` uses exactly that model. Unknown model → `404 model_not_found` |
+| `messages` | array | yes | 1–100 entries with `role` in `system`, `developer`, `user`, `assistant` and non-empty text `content` (a string or an array of `{"type":"text","text":...}` parts). Only text content is supported |
+| `temperature` | number | no | 0–2 |
+| `max_tokens` | integer | no | 1–`PETROS_MAX_TOKENS_CAP` (8192). Default `PETROS_DEFAULT_MAX_TOKENS` (1024) |
+| `stream` | boolean | no | `true` returns `text/event-stream` SSE (default `false`) |
+| `stream_options` | object | no | `{"include_usage": true}` is accepted; usage is included when the upstream provider reports it |
+| `n` | integer | no | only `1` is supported |
+
+Other OpenAI fields are ignored. Unknown body fields never reach the upstream.
+
+Optional headers:
+
+- `Idempotency-Key: <8–96 chars of A-Za-z0-9._->` — non-streaming requests
+  only. The first `200` answer is stored for `PETROS_IDEMPOTENCY_TTL_S` (1 h)
+  and replayed with `Idempotency-Replayed: true` without calling the upstream
+  again. The same key with a different request answers `409
+  idempotency_conflict`.
+- `X-Request-Id` is returned on every response; the same id appears in the
+  operator usage ledger.
+
+### Non-streaming response (`200`)
+
+```json
+{
+  "id": "chatcmpl-6f2c9d1a0b8e4c7e9d3a1b2c",
+  "object": "chat.completion",
+  "created": 1766500000,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {"role": "assistant", "content": "Hello! How can I help?"},
+      "finish_reason": "stop",
+      "logprobs": null
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 9,
+    "completion_tokens": 7,
+    "total_tokens": 16,
+    "prompt_tokens_details": {"cached_tokens": 0},
+    "completion_tokens_details": {"reasoning_tokens": 0}
+  },
+  "petros": {
+    "request_id": "req_…",
+    "requested_model": "petros-auto",
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "failover_from": [],
+    "attempts": 1,
+    "cost_usd": 0.0,
+    "elapsed_ms": 412,
+    "stream": false
+  }
+}
+```
+
+`model` is the model that actually answered. `petros` is an extra metadata
+object (OpenAI SDKs ignore unknown fields): it shows the provider that
+answered, how many attempts were made, what failed over before it, the
+elapsed time and the recorded cost.
+
+A reasoning model that returns only `reasoning_content` at a small token
+budget is reported truthfully: `message.content` may be `""` while
+`message.reasoning_content` holds the reasoning and `finish_reason` is
+`length`.
+
+### Streaming response (`200`, `text/event-stream`)
+
+```
+data: {"id":"chatcmpl-…","object":"chat.completion.chunk","created":1766500000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"petros":{…}}
+
+data: {"id":"chatcmpl-…","object":"chat.completion.chunk","created":1766500000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"Hel"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-…","object":"chat.completion.chunk","created":1766500000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"lo"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-…","object":"chat.completion.chunk","created":1766500000,"model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-…","object":"chat.completion.chunk","created":1766500000,"model":"deepseek-flash","choices":[],"usage":{"prompt_tokens":8,"completion_tokens":2,"total_tokens":10,…}}
+
+data: [DONE]
+```
+
+- The first chunk carries `delta.role = "assistant"` and the `petros` metadata
+  (provider, model, failover information).
+- `delta.reasoning_content` is sent when the upstream reports reasoning in the
+  stream.
+- The usage chunk appears only when the upstream reported exact usage (never
+  estimated).
+- Failover happens before the first byte: if the first provider fails to
+  connect or answers with an HTTP error, the pool transparently tries the next
+  candidate and the client still receives `200` SSE with the metadata of the
+  provider that answered. Once chunks are flowing, a mid-stream upstream error
+  is sent as `data: {"error": {…}}` followed by `[DONE]`.
+
+## `GET /v1/models`
+
+Returns the OpenAI model list:
+
+```json
+{
+  "object": "list",
+  "data": [
+    {"id": "petros-auto", "object": "model", "created": 1766500000, "owned_by": "petros-token-pools",
+     "petros": {"role": "auto-router", "providers_configured": 2}},
+    {"id": "deepseek-flash", "object": "model", "created": 1766500000, "owned_by": "petros-token-pools",
+     "petros": {"provider": "deepseek", "registry": "configured", "capabilities": {…}}},
+    {"id": "nvidia/nemotron-3-ultra-550b-a55b", "object": "model", "created": 1766500000, "owned_by": "petros-token-pools",
+     "petros": {"provider": "nvidia", "registry": "verified-2026-12-22", "capabilities": {…}}}
+  ]
+}
+```
+
+Only models of configured providers are listed, together with `petros-auto`.
+The NVIDIA ids come from the registry that answered a real call on 2026-12-22.
+Live health/circuit status is on `GET /admin/health`, not here.
+
+## `GET /health` (public)
+
+```json
+{
+  "status": "ok",
+  "service": "petros-token-pools",
+  "version": "1.0.0",
+  "uptime_s": 124,
+  "redis": "ok",
+  "providers": {"configured": 2, "total": 2},
+  "models": {"registered": 8}
+}
+```
+
+No provider names, keys or configuration values. Without Redis, `redis` is
+`"unavailable"` and the service runs on in-process state.
+
+## Operator endpoints (`X-Admin-Token`)
+
+Both fail closed with `401 admin_token_not_configured` when
+`PETROS_ADMIN_TOKEN` is empty; missing header → `401 admin_token_required`,
+wrong token → `403 admin_token_rejected`.
+
+### `GET /admin/usage`
+
+```json
+{
+  "ok": true,
+  "totals": {"requests": 3, "errors": 0, "prompt_tokens": 30, "completion_tokens": 12,
+             "reasoning_tokens": 0, "cached_tokens": 0, "total_tokens": 42, "cost_usd": 0.0},
+  "providers": {"deepseek": {…counters…}, "nvidia": {…counters…}},
+  "models": {"deepseek-flash": {…counters…}},
+  "recent": [
+    {"at": "2026-12-23T20:00:00Z", "request_id": "req_…", "api_key_id": "9a1c…",
+     "requested_model": "petros-auto", "provider": "deepseek", "resolved_model": "deepseek-flash",
+     "status_code": 200, "stream": false, "success": true,
+     "usage": {…}, "usage_reported": true, "cost_usd": 0.0, "elapsed_ms": 412,
+     "error_class": "", "attempts": [{…}]}
+  ],
+  "pricing": {"deepseek": {"input_usd_per_1m": 0.0, "output_usd_per_1m": 0.0}, "nvidia": {…}},
+  "redis": "ok"
+}
+```
+
+`api_key_id` is a SHA-256 prefix of the consumer key, never the key itself.
+
+### `GET /admin/health`
+
+```json
+{
+  "ok": true,
+  "providers": [
+    {"provider": "deepseek", "title": "DeepSeek", "configured": true, "key_source": "env",
+     "circuit_open_until": 0.0, "last_error_class": "",
+     "models": [{"model": "deepseek-flash", "status": "healthy", "failures": 0,
+                 "error_class": "", "circuit_open_until": 0.0, "latency_ms": 412, …}]},
+    {"provider": "nvidia", "configured": false, "key_source": "none", "models": [ … 7 models … ]}
+  ],
+  "redis": "ok",
+  "checked_at": "2026-12-23T20:00:00Z"
+}
+```
+
+No key values anywhere.
+
+## Errors (OpenAI-compatible shape)
+
+Every error response has this shape:
+
+```json
+{"error": {"message": "…", "type": "invalid_request_error", "param": null, "code": "invalid_request"}}
+```
+
+| HTTP | `code` | `type` | When |
+|---|---|---|---|
+| 400 | `invalid_request` | `invalid_request_error` | Malformed JSON, bad messages/model params, invalid `Idempotency-Key`, or the upstream rejected the request |
+| 400 | `content_filter` | `invalid_request_error` | Blocked by the model's content filter |
+| 401 | `invalid_api_key` | `invalid_request_error` | Missing or wrong Bearer API key |
+| 401 | `api_key_not_configured` | `invalid_request_error` | No `PETROS_API_KEYS` configured (fail-closed) |
+| 404 | `model_not_found` | `invalid_request_error` | Unknown `model` |
+| 404 | `not_found` | `invalid_request_error` | Unknown route |
+| 409 | `idempotency_conflict` | `invalid_request_error` | Same `Idempotency-Key`, different request |
+| 413 | `request_too_large` | `invalid_request_error` | Body over `PETROS_MAX_REQUEST_BYTES` or conversation over `PETROS_MAX_INPUT_CHARS` |
+| 429 | `rate_limit_exceeded` | `rate_limit_error` | Per-key rate limit or the upstream is rate limiting (`Retry-After` set) |
+| 502 | `upstream_error` | `api_error` | Every candidate failed at the provider (details stay internal) |
+| 503 | `model_unavailable` | `api_error` | Providers configured but no model is eligible right now (circuits open) |
+| 503 | `503 provider_not_configured` | `api_error` | No provider key is configured on the server |
+| 504 | `upstream_timeout` | `api_error` | Every candidate timed out |
+
+Upstream error bodies, hosts, model internals and provider keys never appear
+in an error response.

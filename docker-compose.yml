@@ -1,0 +1,64 @@
+name: petros-token-pools
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: petros-token-pools-redis
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --save
+      - "60"
+      - "1"
+      - --maxmemory
+      - 256mb
+      # Only keys with a TTL are evicted; the usage ledger and health/circuit
+      # state are written without expiry, so they survive memory pressure.
+      - --maxmemory-policy
+      - volatile-lru
+    volumes:
+      - petros-redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: petros-token-pools-api
+    env_file:
+      - .env
+    environment:
+      PORT: "8080"
+      PETROS_REDIS_URL: redis://redis:6379/0
+    ports:
+      # Recommended on a single host: bind loopback and put Nginx (HTTPS) in front.
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  petros-redis-data:
