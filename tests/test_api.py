@@ -218,7 +218,7 @@ def test_streaming_returns_sse_chunks_finish_usage_and_done(stub: Any, api: Any)
         admin = client.get("/admin/usage", headers=ADMIN).json()
         assert admin["recent"][-1]["stream"] is True
         assert admin["recent"][-1]["provider"] == "deepseek"
-        assert admin["recent"][-1]["total_tokens"] == 10
+        assert admin["recent"][-1]["usage"]["total_tokens"] == 10
         assert admin["recent"][-1]["usage_reported"] is True
 
 
@@ -253,7 +253,7 @@ def test_streaming_failover_before_first_byte(stub: Any, api: Any) -> None:
         assert recent["attempts"][0]["error_class"] == "server_error"
         # NVIDIA did not report streaming usage in this stub, so none is invented.
         assert recent["usage_reported"] is False
-        assert recent["total_tokens"] == 0
+        assert recent["usage"]["total_tokens"] == 0
 
 
 def test_non_stream_failover_records_attempts_and_health(stub: Any, api: Any) -> None:

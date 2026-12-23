@@ -155,7 +155,7 @@ def test_open_circuit_and_rate_limit_state_survive_app_restart(stub: Any, api: A
             assert second.status_code == 200, second.text
             assert len(stub.requests) == before + 1
             sent_model = stub.requests[-1]["body"]["model"]
-            assert sent_model == "nvidia/poolside/laguna-xs-2.1"
+            assert sent_model == "poolside/laguna-xs-2.1"
             assert sent_model != "nvidia/nemotron-3-ultra-550b-a55b"
     finally:
         _flush(store, prefix)
