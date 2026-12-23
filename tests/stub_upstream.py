@@ -1,9 +1,12 @@
-"""Local OpenAI-compatible upstream used only by the offline tests.
+"""Local stub upstream used only by the offline tests.
 
 It listens on 127.0.0.1 (real HTTP sockets, no external network) and answers
-like an OpenAI-compatible chat-completions provider for the ``nvidia`` and
-``deepseek`` base paths. Each test queues the exact response it wants; nothing
-here is a live provider claim — the live tests are tests/test_live_providers.py.
+like every provider protocol the pool speaks: OpenAI-compatible chat
+completions under a per-provider path prefix (nvidia, deepseek, gemini,
+openrouter, pollinations, pollinations_gateway, freegateway), the DuckDuckGo
+x-vqd handshake and chat stream, and the AIFreeForever question endpoint. Each
+test queues the exact response it wants; nothing here is a live provider
+claim — the live tests are scripts/live_acceptance.py.
 """
 
 from __future__ import annotations
@@ -12,18 +15,27 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qs, urlparse
+
+OPENAI_PROVIDERS = (
+    "nvidia",
+    "deepseek",
+    "gemini",
+    "openrouter",
+    "pollinations",
+    "pollinations_gateway",
+    "freegateway",
+)
+KNOWN_PROVIDERS = OPENAI_PROVIDERS + ("duckduckgo", "aifreeforever")
 
 
 class StubState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.requests: List[Dict[str, Any]] = []
-        self.plans: Dict[str, List[Dict[str, Any]]] = {"nvidia": [], "deepseek": []}
-        self.default: Dict[str, Dict[str, Any]] = {
-            "nvidia": {"mode": "ok"},
-            "deepseek": {"mode": "ok"},
-        }
+        self.plans: Dict[str, List[Dict[str, Any]]] = {}
+        self.default: Dict[str, Dict[str, Any]] = {}
 
     def queue(self, provider: str, *steps: Dict[str, Any]) -> None:
         with self.lock:
@@ -36,13 +48,22 @@ class StubState:
                 return queue.pop(0)
             return dict(self.default.get(provider) or {"mode": "ok"})
 
-    def record(self, provider: str, path: str, headers: Dict[str, str], body: Any) -> None:
+    def record(
+        self,
+        provider: str,
+        path: str,
+        headers: Dict[str, str],
+        body: Any,
+        method: str = "POST",
+    ) -> None:
         with self.lock:
             self.requests.append(
                 {
                     "provider": provider,
+                    "method": method,
                     "path": path,
                     "authorization": headers.get("authorization", ""),
+                    "headers": dict(headers),
                     "body": body,
                 }
             )
@@ -62,27 +83,84 @@ class _Handler(BaseHTTPRequestHandler):
     def state(self) -> StubState:
         return self.server.state  # type: ignore[attr-defined]
 
-    def _send_json(self, status: int, body: Dict[str, Any]) -> None:
+    def _send_json(
+        self,
+        status: int,
+        body: Dict[str, Any],
+        headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         payload = json.dumps(body).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(payload)
 
+    def _send_text(self, status: int, text: str, content_type: str) -> None:
+        payload = text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _provider_of(self, path: str) -> str:
+        segment = path.strip("/").split("/")[0]
+        return segment if segment in KNOWN_PROVIDERS else "unknown"
+
+    def _headers(self) -> Dict[str, str]:
+        return {k.lower(): v for k, v in self.headers.items()}
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        provider = self._provider_of(parsed.path)
+        headers = self._headers()
+        if provider == "duckduckgo":
+            if parsed.path.rstrip("/").endswith("/duckchat/v1/status"):
+                self.state.record("duckduckgo", parsed.path, headers, {}, method="GET")
+                step = self.state.next_step("duckduckgo")
+                mode = str(step.get("status_mode") or "header")
+                if mode == "error":
+                    self._send_json(500, {"error": {"message": "status failed"}})
+                    return
+                if mode == "json":
+                    self._send_json(200, {"vqd": str(step.get("vqd") or "vqd-stub-json")})
+                    return
+                self._send_json(
+                    200,
+                    {},
+                    headers={"x-vqd-4": str(step.get("vqd") or "vqd-stub-1")},
+                )
+                return
+            # The HTML search page fallback token.
+            self.state.record("duckduckgo", parsed.path, headers, parse_qs(parsed.query), method="GET")
+            self._send_text(200, '<html><body data-vqd="x">vqd="vqd-stub-html"</body></html>', "text/html")
+            return
+        self.state.record(provider, parsed.path, headers, {}, method="GET")
+        self._send_json(404, {"error": {"message": "not found"}})
+
     def do_POST(self) -> None:  # noqa: N802
-        provider = "nvidia" if self.path.startswith("/nvidia") else (
-            "deepseek" if self.path.startswith("/deepseek") else "unknown"
-        )
+        parsed = urlparse(self.path)
+        provider = self._provider_of(parsed.path)
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b"{}"
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
         except Exception:  # noqa: BLE001
             body = {}
-        headers = {k.lower(): v for k, v in self.headers.items()}
-        self.state.record(provider, self.path, headers, body)
+        if not isinstance(body, dict):
+            body = {}
+        headers = self._headers()
+        self.state.record(provider, parsed.path, headers, body)
         step = self.state.next_step(provider)
+        if provider == "duckduckgo" and parsed.path.rstrip("/").endswith("/duckchat/v1/chat"):
+            self._duckduckgo_chat(step, headers)
+            return
+        if provider == "aifreeforever" and parsed.path.endswith("/api/generate-ai-answer-openrouter"):
+            self._aifree_chat(step, body)
+            return
         mode = str(step.get("mode") or "ok")
         if mode == "timeout":
             time.sleep(float(step.get("sleep", 2.0)))
@@ -92,10 +170,11 @@ class _Handler(BaseHTTPRequestHandler):
             error_body = step.get("body") or {
                 "error": {"message": str(step.get("message") or "upstream failure")}
             }
-            self._send_json(status, error_body)
+            extra: Dict[str, str] = {}
+            if step.get("retry_after") is not None:
+                extra["Retry-After"] = str(step["retry_after"])
+            self._send_json(status, error_body, headers=extra)
             return
-        if not isinstance(body, dict):
-            body = {}
         if mode == "stream" or body.get("stream"):
             self._send_stream(provider, body, step)
             return
@@ -134,6 +213,49 @@ class _Handler(BaseHTTPRequestHandler):
                 "usage": usage,
             },
         )
+
+    def _duckduckgo_chat(self, step: Dict[str, Any], headers: Dict[str, str]) -> None:
+        mode = str(step.get("mode") or "ok")
+        if mode == "error":
+            status = int(step.get("status", 500))
+            self._send_json(
+                status,
+                {"error": {"message": str(step.get("message") or "duckduckgo failure")}},
+            )
+            return
+        if not headers.get("x-vqd-4"):
+            self._send_json(400, {"error": {"message": "missing x-vqd-4"}})
+            return
+        pieces = step.get("pieces") or ["duck-", "answer"]
+        lines = ["data: " + json.dumps({"message": piece}) + "\n\n" for piece in pieces]
+        if step.get("action_error"):
+            lines.append(
+                "data: " + json.dumps({"action": "error", "type": str(step["action_error"])}) + "\n\n"
+            )
+        else:
+            lines.append("data: [DONE]\n\n")
+        self._send_text(200, "".join(lines), "text/event-stream")
+
+    def _aifree_chat(self, step: Dict[str, Any], body: Dict[str, Any]) -> None:
+        mode = str(step.get("mode") or "ok")
+        if mode == "error":
+            status = int(step.get("status", 500))
+            self._send_json(status, {"error": str(step.get("message") or "aifree failure")})
+            return
+        content = step.get("content")
+        if content is None:
+            question = str((body.get("question") or "")).strip()
+            content = f"stub-aifreeforever: {question}" if question else "stub-aifreeforever"
+        if mode == "json":
+            self._send_json(200, {"answer": content})
+            return
+        if mode == "answer_error":
+            self._send_json(200, {"error": str(step.get("message") or "site refused")})
+            return
+        pieces = step.get("pieces") or [str(content)]
+        lines = ["data: " + json.dumps({"token": piece}) + "\n\n" for piece in pieces]
+        lines.append("data: [DONE]\n\n")
+        self._send_text(200, "".join(lines), "text/event-stream")
 
     def _send_stream(self, provider: str, body: Dict[str, Any], step: Dict[str, Any]) -> None:
         self.send_response(200)
@@ -192,6 +314,13 @@ class StubUpstream:
         self.url = f"http://{host}:{port}"
         self.nvidia_base = self.url + "/nvidia"
         self.deepseek_base = self.url + "/deepseek"
+        self.gemini_base = self.url + "/gemini"
+        self.openrouter_base = self.url + "/openrouter"
+        self.pollinations_base = self.url + "/pollinations"
+        self.pollinations_gateway_base = self.url + "/pollinations_gateway"
+        self.duckduckgo_base = self.url + "/duckduckgo"
+        self.aifree_base = self.url + "/aifreeforever"
+        self.freegateway_base = self.url + "/freegateway"
 
     @property
     def requests(self) -> List[Dict[str, Any]]:

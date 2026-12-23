@@ -148,12 +148,13 @@ class StateStore:
             pass
 
     # -- fixed-window counters -------------------------------------------
-    async def incr(self, key: str, ttl: int = 60) -> int:
+    async def incr(self, key: str, ttl: int = 60, amount: int = 1) -> int:
+        step = max(1, int(amount))
         window = max(1, int(ttl))
         if self._redis is not None:
             try:
-                value = int(await self._redis.incr(key))
-                if value == 1:
+                value = int(await self._redis.incrby(key, step))
+                if value == step:
                     await self._redis.expire(key, window)
                 return value
             except Exception as exc:  # pragma: no cover
@@ -161,7 +162,20 @@ class StateStore:
         now = time.time()
         item = self._memory_counters.get(key)
         if item is None or float(item[0]) <= now:
-            self._memory_counters[key] = [now + window, 1]
-            return 1
-        item[1] = int(item[1]) + 1
+            self._memory_counters[key] = [now + window, step]
+            return step
+        item[1] = int(item[1]) + step
+        return int(item[1])
+
+    async def get_int(self, key: str) -> int:
+        """Current value of a fixed-window counter (0 when absent or expired)."""
+        if self._redis is not None:
+            try:
+                raw = await self._redis.get(key)
+                return int(raw) if raw else 0
+            except Exception as exc:  # pragma: no cover
+                log.debug("redis get_int failed: %s", exc)
+        item = self._memory_counters.get(key)
+        if not item or float(item[0]) <= time.time():
+            return 0
         return int(item[1])

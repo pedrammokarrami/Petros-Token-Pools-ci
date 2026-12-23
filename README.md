@@ -24,11 +24,17 @@ needs only this API.
   non-streaming), `GET /v1/models`, system/user/assistant messages, model
   selection, `temperature`, `max_tokens`, exact usage metadata, standard HTTP
   status codes and OpenAI-shaped error bodies.
-- **Provider pool** (`app/providers.py`, `app/pool.py`): DeepSeek and NVIDIA
-  behind one interface, automatic provider selection on `petros-auto`, real
-  failover before the first byte, per-model circuit breakers with cooldown and
-  recovery, provider timeouts and rate-limit handling, and a registry that is
-  extensible without changing the architecture (`docs/PROVIDERS.md`).
+- **Provider pool** (`app/providers.py`, `app/pool.py`): DeepSeek, NVIDIA,
+  Google Gemini and OpenRouter plus keyless free sites (Pollinations classic,
+  DuckDuckGo AI Chat, AIFreeForever), the keyed Pollinations gateway and an
+  optional free OpenAI-compatible gateway, all behind one interface. Automatic
+  provider selection on `petros-auto`, real failover before the first byte,
+  per-model circuit breakers with cooldown and recovery (honoring upstream
+  `Retry-After`), per-provider daily request/token quotas that skip an
+  exhausted free site for the next one, provider timeouts and rate-limit
+  handling, and a registry that is extensible without changing the
+  architecture (`docs/PROVIDERS.md`). One customer API key can therefore draw
+  its daily free answers from several free sites in turn.
 - **No duplicate work on retry**: distinct candidate chain (one call per
   model), optional `Idempotency-Key` replay for non-streaming requests,
   request/response deduplication across retries.
@@ -107,14 +113,17 @@ Raw `fetch`, cURL and Python `httpx` examples are in
 `GET /v1/models` returns the OpenAI list with:
 
 - `petros-auto` — automatic routing across every configured provider and its
-  verified models, with failover;
+  models, with failover and daily quota skipping;
 - the verified models of the configured providers: the 7 NVIDIA models
   verified by a real call on 2026-12-22 (see `app/providers.py`:
   `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`,
   `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3.5-super-vl-120b-a12b`,
   `qwen/qwen4-35b-a3b`, `poolside/laguna-xs-2.1`,
-  `thinkingmachines/inkling-2-small`) and the configured DeepSeek model
-  (`deepseek-flash` by default).
+  `thinkingmachines/inkling-2-small`), the configured DeepSeek model
+  (`deepseek-flash` by default), the Gemini and OpenRouter models when their
+  keys are set, and the keyless free sites that are enabled
+  (`openai-fast` on Pollinations, `gpt-4o-mini` on DuckDuckGo AI Chat,
+  `gpt-6-3-astra` on AIFreeForever).
 
 No provider or model is marked verified without a real call. Live health is
 tracked per request and per model (circuit state) and shown only on the
@@ -142,9 +151,13 @@ All settings are environment variables (`PETROS_*`); see
 |---|---|
 | `PETROS_API_KEYS` | Comma-separated customer API keys. Empty = 401 fail-closed in production (development + `PETROS_ALLOW_ANONYMOUS=true` is the only exception) |
 | `PETROS_ADMIN_TOKEN` | Operator token for `/admin/*`; empty = fail-closed |
-| `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY` | Provider keys (server-side only). Empty disables that provider |
+| `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | Provider keys (server-side only). Empty disables that provider; environment fallbacks `GEMINI_API_KEY` / `OPENROUTER_API_KEY` are also read |
+| `PETROS_POLLINATIONS_ENABLED`, `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_AIFREE_ENABLED` | Keyless free sites (no provider key). Pollinations and DuckDuckGo are on by default; AIFreeForever is off by default |
+| `PETROS_POLLINATIONS_TOKEN` | Optional free token: unlocks the Pollinations gateway (`pollinations_gateway`) |
+| `PETROS_FREE_GATEWAY_BASE`, `PETROS_FREE_GATEWAY_API_KEY` | Optional free OpenAI-compatible gateway (for example a local router on `http://127.0.0.1:18900/v1`) |
+| `PETROS_PROVIDER_DAILY_REQUESTS`, `PETROS_PROVIDER_DAILY_TOKENS` | Per-provider daily limits for the UTC day, `name=count` pairs (for example `pollinations=50,duckduckgo=200`). Exhausted providers are skipped and the next one answers |
 | `PETROS_REDIS_URL` | Persistent state; Compose provides a Redis service |
-| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `deepseek,nvidia`) |
+| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `deepseek,nvidia,gemini,openrouter,pollinations,pollinations_gateway,duckduckgo,aifreeforever,freegateway`) |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | Per-API-key rate limit (0 = unlimited) |
 | `PETROS_*_USD_PER_1M` | Optional real token rates for the recorded cost (defaults 0.0 = free tier) |
 
@@ -170,7 +183,7 @@ All settings are environment variables (`PETROS_*`); see
 app/
   main.py        FastAPI app, OpenAI-compatible routes, auth, error handlers
   pool.py        routing, failover, streaming hub, circuits, usage ledger
-  providers.py   OpenAI-compatible provider clients + verified NVIDIA registry
+  providers.py   OpenAI-compatible + keyless free-site clients, verified NVIDIA registry
   store.py       Redis-backed state with in-memory fallback
   config.py      PETROS_* settings
   utils.py       secret redaction helpers

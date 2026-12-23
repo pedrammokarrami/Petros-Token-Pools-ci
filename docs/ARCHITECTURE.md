@@ -11,9 +11,10 @@ FastAPI app (app/main.py)
   ├─ body validation → normalized messages / model / temperature / max_tokens
   ├─ optional Idempotency-Key replay (non-streaming)
   ├─ ProviderPool (app/pool.py)
-  │    ├─ plan: auto chain (provider order → routes → eligible circuits) or exact model
-  │    ├─ OpenAICompatibleProvider.complete / .stream (app/providers.py)
+  │    ├─ plan: auto chain (provider order → daily quota → routes → eligible circuits) or exact model
+  │    ├─ OpenAICompatibleProvider.complete / .stream (app/providers.py, incl. keyless free sites)
   │    ├─ failover before the first client byte; SSE chunk relay
+  │    ├─ DailyQuota: per-provider UTC-day request/token counters in the state store
   │    ├─ HealthTracker: per-model status, failures, circuit_open_until
   │    └─ UsageLedger: exact tokens, cost, per provider/model, recent requests
   ├─ SSE or JSON response (OpenAI shapes + petros metadata)
@@ -30,8 +31,8 @@ otherwise in-process memory
 | Component | File | Responsibility |
 |---|---|---|
 | API layer | `app/main.py` | OpenAI-compatible routes, auth, admin gate, validation, idempotency, SSE response wrapping, error handlers |
-| Provider pool | `app/pool.py` | Candidate planning, failover, streaming hub, circuit breaker, usage/cost ledger, operator views |
-| Providers | `app/providers.py` | OpenAI-compatible HTTP client (non-stream + SSE parser), DeepSeek/NVIDIA subclasses, verified NVIDIA registry, exact usage parsing, failure classification, secret redaction |
+| Provider pool | `app/pool.py` | Candidate planning, daily quotas, failover, streaming hub, circuit breaker, usage/cost ledger, operator views |
+| Providers | `app/providers.py` | OpenAI-compatible HTTP client (non-stream + SSE parser), keyed and keyless provider subclasses (DeepSeek, NVIDIA, Gemini, OpenRouter, Pollinations classic/gateway, DuckDuckGo, AIFreeForever, free gateway), verified NVIDIA registry, exact usage parsing, failure classification, secret redaction |
 | State | `app/store.py` | Redis JSON/counter storage with TTL support and memory fallback |
 | Config | `app/config.py` | `PETROS_*` settings |
 | Utility | `app/utils.py` | `redact_secrets`, `redact_url`, timestamps |
@@ -42,11 +43,12 @@ otherwise in-process memory
 2. Per-key per-minute rate limit.
 3. `Idempotency-Key` (optional): replay a stored `200` answer or return `409`
    on a different fingerprint.
-4. `plan(model)`: `petros-auto` builds the failover chain; a concrete model is
-   a single candidate.
-5. For each candidate: call the provider with the server-side key, classify
-   any failure, update health, try the next candidate if it failed (unless the
-   error is a request-side error). A success stops the chain.
+4. `plan(model)`: `petros-auto` builds the failover chain (skipping providers
+   whose daily quota is used up); a concrete model is a single candidate.
+5. For each candidate: call the provider (server-side key or keyless site),
+   record the provider's daily quota use, classify any failure, update health,
+   try the next candidate if it failed (unless the error is a request-side
+   error). A success stops the chain.
 6. Record exact usage, computed cost, provider/model counters and the audit
    row in the ledger; log one sanitized line.
 7. Build the OpenAI response with `usage` and the extra `petros` metadata.

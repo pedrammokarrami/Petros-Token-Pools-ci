@@ -131,7 +131,8 @@ Returns the OpenAI model list:
 
 Only models of configured providers are listed, together with `petros-auto`.
 The NVIDIA ids come from the registry that answered a real call on 2026-12-22.
-Live health/circuit status is on `GET /admin/health`, not here.
+Live health/circuit status and daily quota counters are on `GET /admin/health`,
+not here.
 
 ## `GET /health` (public)
 
@@ -142,8 +143,8 @@ Live health/circuit status is on `GET /admin/health`, not here.
   "version": "1.0.0",
   "uptime_s": 124,
   "redis": "ok",
-  "providers": {"configured": 2, "total": 2},
-  "models": {"registered": 8}
+  "providers": {"configured": 4, "total": 9},
+  "models": {"registered": 14}
 }
 ```
 
@@ -187,8 +188,12 @@ wrong token → `403 admin_token_rejected`.
   "providers": [
     {"provider": "deepseek", "title": "DeepSeek", "configured": true, "key_source": "env",
      "circuit_open_until": 0.0, "last_error_class": "",
+     "daily_quota": {"day": "2026-12-23", "requests": 3, "requests_limit": 100,
+                     "tokens": 42, "tokens_limit": 0},
      "models": [{"model": "deepseek-flash", "status": "healthy", "failures": 0,
                  "error_class": "", "circuit_open_until": 0.0, "latency_ms": 412, …}]},
+    {"provider": "pollinations", "title": "Pollinations (keyless)", "configured": true,
+     "key_source": "keyless", "daily_quota": {…}, "models": [ … ]},
     {"provider": "nvidia", "configured": false, "key_source": "none", "models": [ … 7 models … ]}
   ],
   "redis": "ok",
@@ -216,7 +221,8 @@ Every error response has this shape:
 | 404 | `not_found` | `invalid_request_error` | Unknown route |
 | 409 | `idempotency_conflict` | `invalid_request_error` | Same `Idempotency-Key`, different request |
 | 413 | `request_too_large` | `invalid_request_error` | Body over `PETROS_MAX_REQUEST_BYTES` or conversation over `PETROS_MAX_INPUT_CHARS` |
-| 429 | `rate_limit_exceeded` | `rate_limit_error` | Per-key rate limit or the upstream is rate limiting (`Retry-After` set) |
+| 429 | `rate_limit_exceeded` | `rate_limit_error` | Per-key rate limit or the upstream is rate limiting (`Retry-After` set, from the upstream when it sent one) |
+| 429 | `daily_quota_exceeded` | `rate_limit_error` | A concrete model was requested from a provider whose daily quota (`PETROS_PROVIDER_DAILY_REQUESTS` / `PETROS_PROVIDER_DAILY_TOKENS`) is used up; `Retry-After` points at the UTC daily reset. `petros-auto` skips an exhausted provider silently and the next one answers |
 | 502 | `upstream_error` | `api_error` | Every candidate failed at the provider (details stay internal) |
 | 503 | `model_unavailable` | `api_error` | Providers configured but no model is eligible right now (circuits open) |
 | 503 | `503 provider_not_configured` | `api_error` | No provider key is configured on the server |

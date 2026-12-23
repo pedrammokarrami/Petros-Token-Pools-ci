@@ -52,6 +52,28 @@ class ApiFactory:
             "PETROS_NVIDIA_BASE": self.stub.nvidia_base,
             "PETROS_DEEPSEEK_BASE": self.stub.deepseek_base,
             "PETROS_DEEPSEEK_MODEL": "deepseek-flash",
+            "PETROS_GEMINI_API_KEY": "",
+            "PETROS_GEMINI_BASE": self.stub.gemini_base,
+            "PETROS_GEMINI_MODELS": "gemini-2.5-flash,gemini-3-flash-preview,gemini-flash-latest",
+            "PETROS_OPENROUTER_API_KEY": "",
+            "PETROS_OPENROUTER_BASE": self.stub.openrouter_base,
+            "PETROS_OPENROUTER_MODEL": "openrouter/free",
+            "PETROS_FREE_GATEWAY_BASE": "",
+            "PETROS_FREE_GATEWAY_API_KEY": "",
+            "PETROS_POLLINATIONS_ENABLED": "false",
+            "PETROS_POLLINATIONS_BASE": self.stub.pollinations_base,
+            "PETROS_POLLINATIONS_MODEL": "openai-fast",
+            "PETROS_POLLINATIONS_TOKEN": "",
+            "PETROS_POLLINATIONS_GATEWAY_BASE": self.stub.pollinations_gateway_base,
+            "PETROS_POLLINATIONS_GATEWAY_MODEL": "openai/gpt-6.3-astra",
+            "PETROS_DUCKDUCKGO_ENABLED": "false",
+            "PETROS_DUCKDUCKGO_BASE": self.stub.duckduckgo_base,
+            "PETROS_DUCKDUCKGO_MODEL": "gpt-4o-mini",
+            "PETROS_AIFREE_ENABLED": "false",
+            "PETROS_AIFREE_BASE": self.stub.aifree_base,
+            "PETROS_AIFREE_MODEL": "gpt-6-3-astra",
+            "PETROS_PROVIDER_DAILY_REQUESTS": "",
+            "PETROS_PROVIDER_DAILY_TOKENS": "",
             "PETROS_REDIS_URL": "",
             "PETROS_REDIS_PREFIX": "petros_pytest:",
             "PETROS_RATE_LIMIT_PER_MINUTE": "0",
@@ -59,6 +81,13 @@ class ApiFactory:
             "PETROS_DEFAULT_MODEL": "petros-auto",
             "PETROS_NVIDIA_TIMEOUT": "5",
             "PETROS_DEEPSEEK_TIMEOUT": "5",
+            "PETROS_GEMINI_TIMEOUT": "5",
+            "PETROS_OPENROUTER_TIMEOUT": "5",
+            "PETROS_POLLINATIONS_TIMEOUT": "5",
+            "PETROS_POLLINATIONS_GATEWAY_TIMEOUT": "5",
+            "PETROS_DUCKDUCKGO_TIMEOUT": "5",
+            "PETROS_AIFREE_TIMEOUT": "5",
+            "PETROS_FREE_GATEWAY_TIMEOUT": "5",
             "PETROS_REQUEST_TIMEOUT": "5",
             "PETROS_MAX_ATTEMPTS": "3",
             "PETROS_FAILURE_THRESHOLD": "2",
@@ -87,8 +116,17 @@ class ApiFactory:
         values.update({key: str(value) for key, value in env.items()})
         for name, value in values.items():
             self.monkeypatch.setenv(name, value)
-        self.monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-        self.monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        for fallback in (
+            "NVIDIA_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "FREE_LLM_BASE_URL",
+            "FREE_LLM_API_KEY",
+            "POLLINATIONS_TOKEN",
+            "AIGAMERIA_POLLINATIONS_TOKEN",
+        ):
+            self.monkeypatch.delenv(fallback, raising=False)
         get_settings.cache_clear()
         import app.main as main_module
 

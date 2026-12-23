@@ -3,23 +3,30 @@
 ## How providers are selected
 
 - `petros-auto` (default model) builds a candidate chain from
-  `PETROS_PROVIDER_ORDER` (default `deepseek,nvidia`): each configured
-  provider contributes its routing models in its own preference order
-  (NVIDIA: verified models with visible text first, then by measured latency).
-  Models whose circuit is open are skipped. The chain is capped at
-  `PETROS_MAX_ATTEMPTS`.
+  `PETROS_PROVIDER_ORDER` (default
+  `deepseek,nvidia,gemini,openrouter,pollinations,pollinations_gateway,duckduckgo,aifreeforever,freegateway`):
+  each configured provider contributes its routing models in its own preference
+  order (NVIDIA: verified models with visible text first, then by measured
+  latency; Gemini: the configured model list in order). Models whose circuit is
+  open are skipped, and so is any provider whose daily quota is used up.
+  The chain is capped at `PETROS_MAX_ATTEMPTS`.
 - A concrete model id from `GET /v1/models` is attempted once with its own
   provider, even if its circuit is open; no other model is silently
-  substituted.
+  substituted. If that provider's daily quota is used up it answers `429
+  daily_quota_exceeded` with a `Retry-After` until the UTC daily reset.
 - Failover is real: a connection error, timeout, HTTP error or classified
   failure moves to the next candidate before any byte is sent to the client.
   Request-side errors (`invalid_request`, `content_blocked`) stop immediately.
+- An upstream `Retry-After` header on a `429` sets the rate-limit cooldown
+  (bounded by `PETROS_RATE_LIMIT_COOLDOWN_SECONDS` and
+  `PETROS_UNAVAILABLE_COOLDOWN_SECONDS`) and is returned to the client when
+  every candidate is rate-limited.
 - Health is tracked per model (`HealthTracker` in `app/pool.py`):
   - transient failures (`timeout`, `network`, `server_error`,
     `rate_limited`, `generation_failed`, `empty_response`) open the circuit
     for `PETROS_COOLDOWN_SECONDS` × 2^(failures−1), capped at
     `PETROS_UNAVAILABLE_COOLDOWN_SECONDS` (rate limits use
-    `PETROS_RATE_LIMIT_COOLDOWN_SECONDS`);
+    `PETROS_RATE_LIMIT_COOLDOWN_SECONDS`, or the upstream `Retry-After`);
   - persistent failures (`account_404`, `model_404`, `endpoint_404`,
     `degraded_400`, `safety_503`) and provider-level failures
     (`auth`, `balance`, `forbidden`) open for
@@ -27,6 +34,46 @@
     the whole provider circuit;
   - after the cooldown the model is eligible again (half-open probe); a
     success resets failures and closes the circuit.
+
+## Daily per-provider quotas
+
+Free sites give a limited daily allowance each. `DailyQuota` (`app/pool.py`)
+keeps per-provider counters for the current UTC day in the state store (Redis
+when configured, otherwise memory):
+
+- `PETROS_PROVIDER_DAILY_REQUESTS` — `name=count` pairs, e.g.
+  `pollinations=50,duckduckgo=200,gemini=100`.
+- `PETROS_PROVIDER_DAILY_TOKENS` — `name=count` pairs counted from the exact
+  `total_tokens` each call reports, e.g. `pollinations=100000`.
+
+Every provider call increments that provider's request counter (and its token
+counter when tokens were reported); counters expire after two days and the key
+includes the UTC date, so the allowance starts fresh at 00:00 UTC. A provider
+whose counter reached a limit is skipped with reason `daily_quota` and the next
+configured site in `PETROS_PROVIDER_ORDER` answers — one customer API key can
+therefore draw its daily free answers from several sites in turn. Counters are
+visible per provider under `daily_quota` in `GET /admin/health`.
+
+## Providers
+
+| Provider | Key | Model | Protocol |
+|---|---|---|---|
+| `deepseek` | `PETROS_DEEPSEEK_API_KEY` | `PETROS_DEEPSEEK_MODEL` (default `deepseek-flash`) | OpenAI-compatible |
+| `nvidia` | `PETROS_NVIDIA_API_KEY` | 7 verified models | OpenAI-compatible |
+| `gemini` | `PETROS_GEMINI_API_KEY` / `GEMINI_API_KEY` | `PETROS_GEMINI_MODELS` (`gemini-2.5-flash`, `gemini-3-flash-preview`, `gemini-flash-latest`) | OpenAI-compatible (`/v1beta/openai`) |
+| `openrouter` | `PETROS_OPENROUTER_API_KEY` / `OPENROUTER_API_KEY` | `PETROS_OPENROUTER_MODEL` (default `openrouter/free`) | OpenAI-compatible |
+| `pollinations` | none (`PETROS_POLLINATIONS_TOKEN` optional) | `PETROS_POLLINATIONS_MODEL` (default `openai-fast`) | OpenAI-compatible classic `/openai`; sends `private` and `referrer` |
+| `pollinations_gateway` | `PETROS_POLLINATIONS_TOKEN` | `PETROS_POLLINATIONS_GATEWAY_MODEL` (default `openai/gpt-6.3-astra`) | OpenAI-compatible `/chat/completions` |
+| `duckduckgo` | none | `PETROS_DUCKDUCKGO_MODEL` (default `gpt-4o-mini`) | `x-vqd-4` handshake, then `/duckchat/v1/chat` SSE |
+| `aifreeforever` | none (off by default: `PETROS_AIFREE_ENABLED=true`) | `PETROS_AIFREE_MODEL` (default `gpt-6-3-astra`) | `POST /api/generate-ai-answer-openrouter` (question + model, SSE tokens) |
+| `freegateway` | optional (`PETROS_FREE_GATEWAY_API_KEY`) | `PETROS_FREE_GATEWAY_MODELS` | OpenAI-compatible; needs `PETROS_FREE_GATEWAY_BASE` |
+
+Keyless sites (`pollinations`, `duckduckgo`, `aifreeforever`) are enabled by
+their `PETROS_*_ENABLED` flags and need no provider key at all. The two sites
+that answer in one piece (`duckduckgo`, `aifreeforever`) are wrapped for
+`stream: true` as one content delta followed by the finish chunk; they report
+no token usage, so their `usage` is zero with `usage_reported: false` (never
+estimated).
 
 ## Adding a provider without changing the architecture
 
@@ -66,6 +113,32 @@
   (`PETROS_DEEPSEEK_MODEL`, default `deepseek-flash`), `registry_note:
   configured`; the live acceptance job runs real DeepSeek calls when
   `DEEPSEEK_API_KEY` is set.
+- **Google Gemini** (`gemini`, `https://generativelanguage.googleapis.com/v1beta/openai`):
+  the configured model list (`gemini-2.5-flash`, `gemini-3-flash-preview`,
+  `gemini-flash-latest` by default) over Gemini's OpenAI-compatible endpoint,
+  `registry_note: configured`.
+- **OpenRouter** (`openrouter`, `https://openrouter.ai/api/v1`): the configured
+  model (default `openrouter/free`), `registry_note: configured`.
+- **Pollinations classic** (`pollinations`, `https://text.pollinations.ai`):
+  keyless, model `openai-fast` (the anonymous tier's model per the Aigameria
+  audit of 2026-12-14); `registry_note: keyless`.
+- **Pollinations gateway** (`pollinations_gateway`, `https://gen.pollinations.ai/v1`):
+  needs `PETROS_POLLINATIONS_TOKEN`, default model `openai/gpt-6.3-astra`.
+- **DuckDuckGo AI Chat** (`duckduckgo`, `https://duckduckgo.com`): keyless,
+  `x-vqd-4` handshake, default model `gpt-4o-mini`; `registry_note: keyless`.
+- **AIFreeForever** (`aifreeforever`, `https://aifreeforever.com`): keyless,
+  off by default, default model `gpt-6-3-astra`; `registry_note: keyless`.
+- **Free gateway** (`freegateway`): any OpenAI-compatible free endpoint you
+  configure with `PETROS_FREE_GATEWAY_BASE` (for example a local router on
+  `http://127.0.0.1:18900/v1`); its model list comes from
+  `PETROS_FREE_GATEWAY_MODELS`.
+
+The new free-site providers were ported from the keyless bridge router of
+`Aigameria-Runtime-Expansion-Work` (`apps/api/app/router.py` and
+`docs/MODEL_SOURCES.md`) and the free-gateway/Gemini list of
+`Aipetros-Game-Coaching-Room/backend-aigameria/app/llm_router.py`. Their
+protocols are covered by offline tests against the local stub; no live call is
+claimed for them here.
 
 Live health of every model is operator-only (`GET /admin/health`); a
 configured key without a successful call stays `unverified`.

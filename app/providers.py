@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
@@ -29,7 +31,35 @@ log = logging.getLogger(__name__)
 
 DEEPSEEK = "deepseek"
 NVIDIA = "nvidia"
-PROVIDER_NAMES: Tuple[str, ...] = (DEEPSEEK, NVIDIA)
+GEMINI = "gemini"
+OPENROUTER = "openrouter"
+POLLINATIONS = "pollinations"
+POLLINATIONS_GATEWAY = "pollinations_gateway"
+DUCKDUCKGO = "duckduckgo"
+AIFREE = "aifreeforever"
+FREE_GATEWAY = "freegateway"
+PROVIDER_NAMES: Tuple[str, ...] = (
+    DEEPSEEK,
+    NVIDIA,
+    GEMINI,
+    OPENROUTER,
+    POLLINATIONS,
+    POLLINATIONS_GATEWAY,
+    DUCKDUCKGO,
+    AIFREE,
+    FREE_GATEWAY,
+)
+
+# Browser-like User-Agent strings for the keyless sites that expect a browser.
+USER_AGENTS = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+)
+AIFREE_PATH = "/api/generate-ai-answer-openrouter"
+MAX_RETRY_AFTER_S = 86_400
 
 USAGE_FIELDS: Tuple[str, ...] = (
     "prompt_tokens",
@@ -344,6 +374,69 @@ def message_text(value: Any) -> str:
     return str(value)
 
 
+def flatten_messages(messages: List[Dict[str, Any]]) -> str:
+    """The conversation as one prompt for the sites that take a question only."""
+    parts: List[str] = []
+    for message in messages or []:
+        role = str(message.get("role") or "user")
+        content = message_text(message.get("content"))
+        if not content:
+            continue
+        if role == "system":
+            parts.append(f"System: {content}")
+        elif role == "assistant":
+            parts.append(f"Assistant: {content}")
+        else:
+            parts.append(content if len(messages) == 1 else f"User: {content}")
+    return "\n\n".join(parts)
+
+
+def configured_model_specs(
+    provider: str,
+    models: List[str],
+    *,
+    note: str = "configured",
+    capabilities: Optional[Dict[str, Any]] = None,
+) -> List[ModelSpec]:
+    caps: Dict[str, Any] = {"chat": True, "streaming": True}
+    if capabilities:
+        caps.update(capabilities)
+    return [
+        ModelSpec(
+            provider=provider,
+            model=str(model).strip(),
+            capabilities=dict(caps),
+            baseline={},
+            registry_note=note,
+        )
+        for model in models
+        if str(model).strip()
+    ]
+
+
+def split_csv(raw: str) -> List[str]:
+    return [item.strip() for item in (raw or "").split(",") if item.strip()]
+
+
+def parse_retry_after(headers: Any) -> Optional[int]:
+    """Seconds from an upstream Retry-After header (integer form only)."""
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("retry-after")
+    except Exception:  # noqa: BLE001
+        return None
+    if raw is None:
+        return None
+    try:
+        seconds = int(float(str(raw).strip()))
+    except (TypeError, ValueError):
+        return None
+    if seconds < 1:
+        return None
+    return min(seconds, MAX_RETRY_AFTER_S)
+
+
 @dataclass
 class CompletionResult:
     provider: str
@@ -357,6 +450,7 @@ class CompletionResult:
     usage: Dict[str, int] = field(default_factory=dict)
     error: str = ""
     error_class: str = ""
+    retry_after: Optional[int] = None
 
     def to_attempt(self) -> Dict[str, Any]:
         return {
@@ -372,11 +466,19 @@ class CompletionResult:
 class ProviderCallError(Exception):
     """A streaming call that failed before or during the upstream stream."""
 
-    def __init__(self, error_class: str, status: int = 0, message: str = "") -> None:
+    def __init__(
+        self,
+        error_class: str,
+        status: int = 0,
+        message: str = "",
+        *,
+        retry_after: Optional[int] = None,
+    ) -> None:
         super().__init__(message or error_class)
         self.error_class = error_class or "unknown"
         self.status = int(status)
         self.message = message or error_class
+        self.retry_after = retry_after
 
 
 @dataclass
@@ -394,6 +496,7 @@ class OpenAICompatibleProvider:
     name: str = ""
     title: str = ""
     endpoint: str = "/v1/chat/completions"
+    keyless: bool = False
 
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
         self.settings = settings
@@ -418,6 +521,10 @@ class OpenAICompatibleProvider:
     def send_stream_options(self) -> bool:
         return False
 
+    def extra_payload(self) -> Dict[str, Any]:
+        """Fields some OpenAI-compatible services accept besides the standard ones."""
+        return {}
+
     def models(self) -> List[ModelSpec]:
         raise NotImplementedError
 
@@ -425,11 +532,13 @@ class OpenAICompatibleProvider:
         return [spec.model for spec in self.models()]
 
     def headers(self) -> Dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.key}",
+        headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
+        if self.key:
+            headers["Authorization"] = f"Bearer {self.key}"
+        return headers
 
     def build_payload(
         self,
@@ -450,6 +559,7 @@ class OpenAICompatibleProvider:
             payload["temperature"] = float(temperature)
         if stream and self.send_stream_options():
             payload["stream_options"] = {"include_usage": True}
+        payload.update(self.extra_payload())
         return payload
 
     async def complete(
@@ -515,7 +625,9 @@ class OpenAICompatibleProvider:
         usage = parse_usage(self.name, data.get("usage") or {})
         error_text = ""
         error_class = ""
+        retry_after: Optional[int] = None
         if response.status_code >= 400:
+            retry_after = parse_retry_after(response.headers)
             error_text = upstream_error_text(data, response.text[:300], response.status_code)
             error_class = classify_failure(response.status_code, error_text)
         error_obj = data.get("error")
@@ -548,6 +660,7 @@ class OpenAICompatibleProvider:
             usage=usage,
             error="" if ok else (error_text or "failed"),
             error_class="" if ok else (error_class or "unknown"),
+            retry_after=retry_after if not ok else None,
         )
 
     async def stream(
@@ -585,7 +698,10 @@ class OpenAICompatibleProvider:
                         parsed = {}
                     text = upstream_error_text(parsed, raw, status)
                     raise ProviderCallError(
-                        classify_failure(status, text) or "http_error", status, text
+                        classify_failure(status, text) or "http_error",
+                        status,
+                        text,
+                        retry_after=parse_retry_after(response.headers),
                     )
                 async for raw_line in response.aiter_lines():
                     line = (raw_line or "").strip()
@@ -697,9 +813,663 @@ class NvidiaProvider(OpenAICompatibleProvider):
         return nvidia_routes()
 
 
+class GeminiProvider(OpenAICompatibleProvider):
+    name = GEMINI
+    title = "Google Gemini"
+    endpoint = "/chat/completions"
+
+    @property
+    def key(self) -> str:
+        return (self.settings.gemini_api_key or "").strip() or (
+            os.environ.get("GEMINI_API_KEY") or ""
+        ).strip()
+
+    @property
+    def base(self) -> str:
+        return (
+            (self.settings.gemini_base or "https://generativelanguage.googleapis.com/v1beta/openai")
+            .strip()
+            .rstrip("/")
+        )
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.gemini_timeout)
+
+    def models(self) -> List[ModelSpec]:
+        return configured_model_specs(GEMINI, split_csv(self.settings.gemini_models))
+
+
+class OpenRouterProvider(OpenAICompatibleProvider):
+    name = OPENROUTER
+    title = "OpenRouter"
+    endpoint = "/chat/completions"
+
+    @property
+    def key(self) -> str:
+        return (self.settings.openrouter_api_key or "").strip() or (
+            os.environ.get("OPENROUTER_API_KEY") or ""
+        ).strip()
+
+    @property
+    def base(self) -> str:
+        return (self.settings.openrouter_base or "https://openrouter.ai/api/v1").strip().rstrip("/")
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.openrouter_timeout)
+
+    def send_stream_options(self) -> bool:
+        return True
+
+    def models(self) -> List[ModelSpec]:
+        return configured_model_specs(
+            OPENROUTER, [self.settings.openrouter_model or "openrouter/free"]
+        )
+
+
+class PollinationsProvider(OpenAICompatibleProvider):
+    """Pollinations classic text API: keyless (optional free token)."""
+
+    name = POLLINATIONS
+    title = "Pollinations (keyless)"
+    endpoint = "/openai"
+    keyless = True
+
+    @property
+    def key(self) -> str:
+        return (self.settings.pollinations_token or "").strip() or (
+            os.environ.get("POLLINATIONS_TOKEN") or ""
+        ).strip() or (os.environ.get("AIGAMERIA_POLLINATIONS_TOKEN") or "").strip()
+
+    @property
+    def configured(self) -> bool:
+        if not self.settings.pollinations_enabled:
+            return False
+        # The classic route answers without a token too; a token only unlocks
+        # the signed-in tier.
+        return True
+
+    @property
+    def base(self) -> str:
+        return (self.settings.pollinations_base or "https://text.pollinations.ai").strip().rstrip("/")
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.pollinations_timeout)
+
+    def extra_payload(self) -> Dict[str, Any]:
+        return {
+            "private": True,
+            "referrer": (self.settings.pollinations_referrer or "petros-token-pools").strip(),
+        }
+
+    def models(self) -> List[ModelSpec]:
+        if not self.configured:
+            return []
+        return configured_model_specs(
+            POLLINATIONS,
+            [self.settings.pollinations_model or "openai-fast"],
+            note="keyless",
+        )
+
+
+class PollinationsGatewayProvider(OpenAICompatibleProvider):
+    """Pollinations gateway: the whole catalog, keyed by the free token."""
+
+    name = POLLINATIONS_GATEWAY
+    title = "Pollinations Gateway"
+    endpoint = "/chat/completions"
+
+    @property
+    def key(self) -> str:
+        return (self.settings.pollinations_token or "").strip() or (
+            os.environ.get("AIGAMERIA_POLLINATIONS_TOKEN") or ""
+        ).strip() or (os.environ.get("POLLINATIONS_TOKEN") or "").strip()
+
+    @property
+    def base(self) -> str:
+        return (
+            (self.settings.pollinations_gateway_base or "https://gen.pollinations.ai/v1")
+            .strip()
+            .rstrip("/")
+        )
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.pollinations_gateway_timeout)
+
+    def models(self) -> List[ModelSpec]:
+        return configured_model_specs(
+            POLLINATIONS_GATEWAY,
+            [self.settings.pollinations_gateway_model or "openai/gpt-6.3-astra"],
+        )
+
+    def send_stream_options(self) -> bool:
+        return True
+
+
+async def buffered_stream(
+    provider: Any,
+    *,
+    model: str,
+    messages: List[Dict[str, str]],
+    temperature: Optional[float],
+    max_tokens: int,
+    timeout: float,
+) -> AsyncIterator[StreamEvent]:
+    """SSE for a site that only answers in one piece: one delta, then done."""
+    result: CompletionResult = await provider.complete(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        timeout=timeout,
+    )
+    if not result.ok:
+        raise ProviderCallError(
+            result.error_class or "upstream_error",
+            result.status,
+            result.error,
+            retry_after=result.retry_after,
+        )
+    if result.content or result.reasoning_content:
+        yield StreamEvent(kind="delta", content=result.content, reasoning_content=result.reasoning_content)
+    yield StreamEvent(kind="done", finish_reason=result.finish_reason or "stop")
+
+
+class DuckDuckGoProvider(OpenAICompatibleProvider):
+    """DuckDuckGo AI Chat: keyless, needs the x-vqd-4 handshake token."""
+
+    name = DUCKDUCKGO
+    title = "DuckDuckGo AI Chat"
+    keyless = True
+
+    @property
+    def key(self) -> str:
+        return ""
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.settings.duckduckgo_enabled)
+
+    @property
+    def base(self) -> str:
+        return (self.settings.duckduckgo_base or "https://duckduckgo.com").strip().rstrip("/")
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.duckduckgo_timeout)
+
+    def models(self) -> List[ModelSpec]:
+        if not self.configured:
+            return []
+        return configured_model_specs(
+            DUCKDUCKGO,
+            [self.settings.duckduckgo_model or "gpt-4o-mini"],
+            note="keyless",
+            capabilities={"streaming": "buffered"},
+        )
+
+    async def _vqd(
+        self,
+        base_url: str,
+        messages: List[Dict[str, str]],
+        user_agent: str,
+        timeout: httpx.Timeout,
+    ) -> str:
+        status = await self.client.get(
+            f"{base_url}/duckchat/v1/status",
+            headers={
+                "User-Agent": user_agent,
+                "Accept": "text/event-stream",
+                "x-vqd-accept": "1",
+            },
+            timeout=timeout,
+        )
+        vqd = ""
+        if status.status_code == 200:
+            vqd = status.headers.get("x-vqd-4") or ""
+            if not vqd:
+                try:
+                    vqd = str((status.json() or {}).get("vqd") or "")
+                except Exception:  # noqa: BLE001
+                    vqd = ""
+        if not vqd:
+            # The status route can refuse without a browser token; take the
+            # token DuckDuckGo embeds in its HTML search page instead.
+            try:
+                page = await self.client.get(
+                    base_url + "/",
+                    params={"q": flatten_messages(messages)[:300]},
+                    headers={
+                        "User-Agent": user_agent,
+                        "Accept": "text/html,application/xhtml+xml",
+                    },
+                    timeout=timeout,
+                )
+                match = re.search(r'vqd="([^"]+)"', page.text or "")
+                if match:
+                    vqd = match.group(1)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("could not fetch the DuckDuckGo page token: %s", exc)
+        return vqd
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, str]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+    ) -> CompletionResult:
+        started = time.perf_counter()
+        zero = {name: 0 for name in COUNTER_FIELDS}
+        if not self.configured:
+            return CompletionResult(
+                self.name, model, False, 0, 0, usage=zero, error="disabled", error_class="not_configured"
+            )
+        limit = max(1.0, min(float(timeout or self.default_timeout), float(self.default_timeout)))
+        request_timeout = httpx.Timeout(limit, connect=min(10.0, limit))
+        base_url = self.base
+        user_agent = random.choice(USER_AGENTS)
+        try:
+            vqd = await self._vqd(base_url, messages, user_agent, request_timeout)
+            if not vqd:
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    0,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error="missing x-vqd-4 token",
+                    error_class="generation_failed",
+                )
+            response = await self.client.post(
+                f"{base_url}/duckchat/v1/chat",
+                json={"model": model, "messages": messages, "canFetchMetadata": False},
+                headers={
+                    "User-Agent": user_agent,
+                    "Accept": "text/event-stream",
+                    "Content-Type": "application/json",
+                    "x-vqd-4": vqd,
+                },
+                timeout=request_timeout,
+            )
+        except httpx.TimeoutException as exc:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                0,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=redact_secrets(str(exc)[:300] or "timeout"),
+                error_class="timeout",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                0,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=redact_secrets(str(exc)[:300]),
+                error_class="network",
+            )
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        if response.status_code >= 400:
+            text = redact_secrets((response.text or f"HTTP {response.status_code}")[:300])
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                elapsed_ms,
+                usage=zero,
+                error=text,
+                error_class=classify_failure(response.status_code, text) or "http_error",
+                retry_after=parse_retry_after(response.headers),
+            )
+        chunks: List[str] = []
+        error_text = ""
+        for line in (response.text or "").splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            raw = line[5:].strip()
+            if raw in ("", "[DONE]"):
+                if raw == "[DONE]":
+                    break
+                continue
+            try:
+                event = json.loads(raw)
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("action") == "error":
+                error_text = redact_secrets(str(event.get("type") or event)[:200])
+                break
+            message = event.get("message")
+            if message:
+                chunks.append(str(message))
+        content = "".join(chunks)
+        if error_text:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                elapsed_ms,
+                usage=zero,
+                error=error_text,
+                error_class="generation_failed",
+            )
+        if not content:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                elapsed_ms,
+                usage=zero,
+                error="the model returned an empty answer",
+                error_class="empty_response",
+            )
+        return CompletionResult(
+            self.name,
+            model,
+            True,
+            200,
+            elapsed_ms,
+            content=content,
+            finish_reason="stop",
+            usage=zero,
+        )
+
+    async def stream(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, str]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamEvent]:
+        async for event in buffered_stream(
+            self,
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        ):
+            yield event
+
+
+class AIFreeForeverProvider(OpenAICompatibleProvider):
+    """AIFreeForever: keyless chat endpoint (question + model, no key)."""
+
+    name = AIFREE
+    title = "AIFreeForever"
+    keyless = True
+
+    @property
+    def key(self) -> str:
+        return ""
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.settings.aifree_enabled)
+
+    @property
+    def base(self) -> str:
+        return (self.settings.aifree_base or "https://aifreeforever.com").strip().rstrip("/")
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.aifree_timeout)
+
+    def models(self) -> List[ModelSpec]:
+        if not self.configured:
+            return []
+        return configured_model_specs(
+            AIFREE,
+            [self.settings.aifree_model or "gpt-6-3-astra"],
+            note="keyless",
+            capabilities={"streaming": "buffered"},
+        )
+
+    def _parse_answer(self, text: str) -> Tuple[str, str]:
+        stripped = (text or "").strip()
+        if not stripped:
+            return "", ""
+        pieces: List[str] = []
+        saw_event = False
+        for line in stripped.splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            saw_event = True
+            raw = line[5:].strip()
+            if raw in ("", "[DONE]"):
+                continue
+            try:
+                event = json.loads(raw)
+            except Exception:  # noqa: BLE001
+                pieces.append(raw)
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("error"):
+                return "", redact_secrets(str(event.get("error"))[:200])
+            if isinstance(event.get("token"), str):
+                pieces.append(event["token"])
+            elif isinstance(event.get("answer"), str):
+                pieces.append(event["answer"])
+        if saw_event:
+            return "".join(pieces).strip(), ""
+        try:
+            data = json.loads(stripped)
+        except Exception:  # noqa: BLE001
+            return stripped, ""
+        if isinstance(data, dict):
+            if data.get("error"):
+                return "", redact_secrets(str(data.get("error"))[:200])
+            for key in ("answer", "text", "completion"):
+                if isinstance(data.get(key), str):
+                    return data[key], ""
+            return "", ""
+        return "", ""
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, str]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+    ) -> CompletionResult:
+        started = time.perf_counter()
+        zero = {name: 0 for name in COUNTER_FIELDS}
+        if not self.configured:
+            return CompletionResult(
+                self.name, model, False, 0, 0, usage=zero, error="disabled", error_class="not_configured"
+            )
+        base_url = self.base
+        payload = {
+            "question": flatten_messages(messages).strip(),
+            "tone": "friendly",
+            "format": "paragraph",
+            "language": "en",
+            "followUps": False,
+            "conversationHistory": [],
+            "timeZone": "UTC",
+            "model": model or self.settings.aifree_model or "gpt-6-3-astra",
+        }
+        headers = {
+            "User-Agent": random.choice(USER_AGENTS),
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
+            "Origin": base_url,
+            "Referer": f"{base_url}/",
+            "x-email-gate": "own",
+            "x-chat-id": f"petros-{random.randint(10**8, 10**9)}",
+        }
+        limit = max(1.0, min(float(timeout or self.default_timeout), float(self.default_timeout)))
+        try:
+            response = await self.client.post(
+                f"{base_url}{AIFREE_PATH}",
+                json=payload,
+                headers=headers,
+                timeout=httpx.Timeout(limit, connect=min(10.0, limit)),
+            )
+        except httpx.TimeoutException as exc:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                0,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=redact_secrets(str(exc)[:300] or "timeout"),
+                error_class="timeout",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                0,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=redact_secrets(str(exc)[:300]),
+                error_class="network",
+            )
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        if response.status_code >= 400:
+            text = redact_secrets((response.text or f"HTTP {response.status_code}")[:300])
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                elapsed_ms,
+                usage=zero,
+                error=text,
+                error_class=classify_failure(response.status_code, text) or "http_error",
+                retry_after=parse_retry_after(response.headers),
+            )
+        content, error_text = self._parse_answer(response.text)
+        if error_text:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                elapsed_ms,
+                usage=zero,
+                error=error_text,
+                error_class=classify_failure(200, error_text) or "generation_failed",
+            )
+        if not content:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                elapsed_ms,
+                usage=zero,
+                error="the model returned an empty answer",
+                error_class="empty_response",
+            )
+        return CompletionResult(
+            self.name,
+            model,
+            True,
+            200,
+            elapsed_ms,
+            content=content,
+            finish_reason="stop",
+            usage=zero,
+        )
+
+    async def stream(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, str]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamEvent]:
+        async for event in buffered_stream(
+            self,
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        ):
+            yield event
+
+
+class FreeGatewayProvider(OpenAICompatibleProvider):
+    """An OpenAI-compatible free gateway you configure (for example a local router)."""
+
+    name = FREE_GATEWAY
+    title = "Free gateway"
+    endpoint = "/chat/completions"
+
+    @property
+    def key(self) -> str:
+        return (self.settings.free_gateway_api_key or "").strip() or (
+            os.environ.get("FREE_LLM_API_KEY") or ""
+        ).strip()
+
+    @property
+    def base(self) -> str:
+        configured = (self.settings.free_gateway_base or "").strip() or (
+            os.environ.get("FREE_LLM_BASE_URL") or ""
+        ).strip()
+        return configured.rstrip("/")
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.base)
+
+    @property
+    def keyless(self) -> bool:
+        return not bool(self.key)
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.free_gateway_timeout)
+
+    def send_stream_options(self) -> bool:
+        return True
+
+    def models(self) -> List[ModelSpec]:
+        if not self.configured:
+            return []
+        return configured_model_specs(FREE_GATEWAY, split_csv(self.settings.free_gateway_models))
+
+
 def build_providers(settings: Settings, client: httpx.AsyncClient) -> Dict[str, OpenAICompatibleProvider]:
     """The provider registry. Add a new provider by implementing the base class here."""
     return {
         DEEPSEEK: DeepSeekProvider(settings, client),
         NVIDIA: NvidiaProvider(settings, client),
+        GEMINI: GeminiProvider(settings, client),
+        OPENROUTER: OpenRouterProvider(settings, client),
+        POLLINATIONS: PollinationsProvider(settings, client),
+        POLLINATIONS_GATEWAY: PollinationsGatewayProvider(settings, client),
+        DUCKDUCKGO: DuckDuckGoProvider(settings, client),
+        AIFREE: AIFreeForeverProvider(settings, client),
+        FREE_GATEWAY: FreeGatewayProvider(settings, client),
     }

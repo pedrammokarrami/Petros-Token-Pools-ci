@@ -52,6 +52,83 @@ HEALTH_KEY = "health"
 USAGE_KEY = "usage"
 RECENT_KEPT = 50
 COUNTER_KEYS = ("requests", "errors") + USAGE_FIELDS + ("cost_usd",)
+QUOTA_TTL_S = 2 * 24 * 3600
+
+
+def utc_day(now: Optional[float] = None) -> str:
+    """The UTC calendar day a daily quota counter belongs to."""
+    stamp = time.time() if now is None else now
+    return time.strftime("%Y-%m-%d", time.gmtime(stamp))
+
+
+def seconds_until_utc_midnight(now: Optional[float] = None) -> int:
+    stamp = time.time() if now is None else now
+    day_end = (int(stamp) // 86400 + 1) * 86400
+    return max(1, int(day_end - stamp))
+
+
+class DailyQuota:
+    """Per-provider daily request/token counters (UTC day) kept in the state store.
+
+    A provider whose counter reached its configured limit is skipped during
+    planning and the next provider answers; the counters expire after two days
+    so an old day never leaks into a new one. A limit of 0 means unlimited.
+    """
+
+    def __init__(self, settings: Settings, store: StateStore) -> None:
+        self.settings = settings
+        self.store = store
+        self.request_limits = dict(settings.daily_request_limits)
+        self.token_limits = dict(settings.daily_token_limits)
+
+    def limits(self, provider: str) -> Tuple[int, int]:
+        return (
+            _int(self.request_limits.get(provider)),
+            _int(self.token_limits.get(provider)),
+        )
+
+    def _keys(self, provider: str, day: Optional[str] = None) -> Tuple[str, str]:
+        today = day or utc_day()
+        base = f"quota:{provider}:{today}"
+        return self.store.key(base + ":requests"), self.store.key(base + ":tokens")
+
+    async def used(self, provider: str, day: Optional[str] = None) -> Tuple[int, int]:
+        request_key, token_key = self._keys(provider, day)
+        requests = await self.store.get_int(request_key)
+        tokens = await self.store.get_int(token_key)
+        return requests, tokens
+
+    async def exhausted_reason(self, provider: str) -> str:
+        request_limit, token_limit = self.limits(provider)
+        if request_limit <= 0 and token_limit <= 0:
+            return ""
+        requests, tokens = await self.used(provider)
+        if request_limit > 0 and requests >= request_limit:
+            return "requests"
+        if token_limit > 0 and tokens >= token_limit:
+            return "tokens"
+        return ""
+
+    async def record(self, provider: str, tokens: int = 0) -> None:
+        request_limit, token_limit = self.limits(provider)
+        if request_limit <= 0 and token_limit <= 0:
+            return
+        request_key, token_key = self._keys(provider)
+        await self.store.incr(request_key, QUOTA_TTL_S, 1)
+        if token_limit > 0 and tokens > 0:
+            await self.store.incr(token_key, QUOTA_TTL_S, tokens)
+
+    async def status(self, provider: str) -> Dict[str, Any]:
+        request_limit, token_limit = self.limits(provider)
+        day = utc_day()
+        requests, tokens = await self.used(provider, day)
+        return {
+            "day": day,
+            "requests": requests,
+            "requests_limit": request_limit,
+            "tokens": tokens,
+            "tokens_limit": token_limit,
+        }
 
 
 class PoolError(Exception):
@@ -241,11 +318,20 @@ class HealthTracker:
         entry = self.peek(state, provider, model)
         return _float(entry.get("circuit_open_until")) <= now
 
-    def _cooldown(self, error_class: str, failures: int) -> float:
+    def _cooldown(
+        self,
+        error_class: str,
+        failures: int,
+        retry_after: Optional[int] = None,
+    ) -> float:
         if error_class in PROVIDER_LEVEL_CLASSES or error_class in PERSISTENT_CLASSES:
             return max(1.0, float(self.settings.unavailable_cooldown_seconds))
         if error_class == "rate_limited":
-            return max(1.0, float(self.settings.rate_limit_cooldown_seconds))
+            default = max(1.0, float(self.settings.rate_limit_cooldown_seconds))
+            if retry_after:
+                ceiling = max(default, float(self.settings.unavailable_cooldown_seconds))
+                return min(max(default, float(retry_after)), ceiling)
+            return default
         base = max(1.0, float(self.settings.cooldown_seconds))
         ceiling = max(base, float(self.settings.unavailable_cooldown_seconds))
         return min(base * (2 ** max(0, failures - 1)), ceiling)
@@ -269,7 +355,13 @@ class HealthTracker:
             await self.save(state)
 
     async def record_failure(
-        self, provider: str, model: str, error_class: str, status: int = 0, message: str = ""
+        self,
+        provider: str,
+        model: str,
+        error_class: str,
+        status: int = 0,
+        message: str = "",
+        retry_after: Optional[int] = None,
     ) -> None:
         error_class = error_class or "unknown"
         async with self._lock:
@@ -289,7 +381,7 @@ class HealthTracker:
                 entry["status"] = "unavailable"
             else:
                 entry["status"] = "degraded"
-            cooldown = self._cooldown(error_class, entry["failures"])
+            cooldown = self._cooldown(error_class, entry["failures"], retry_after)
             entry["circuit_open_until"] = now + cooldown
             if error_class in PROVIDER_LEVEL_CLASSES:
                 bucket["last_error_class"] = error_class
@@ -393,6 +485,7 @@ class ProviderPool:
         self.store = store
         self.health = HealthTracker(settings, store)
         self.ledger = UsageLedger(settings, store)
+        self.quota = DailyQuota(settings, store)
         self.providers = build_providers(settings, client)
 
     # -- catalog and planning --------------------------------------------
@@ -413,9 +506,13 @@ class ProviderPool:
                 },
             }
         ]
+        seen_ids = {self.settings.default_model}
         for provider_name in self.configured_providers():
             provider = self.providers[provider_name]
             for spec in provider.models():
+                if spec.model in seen_ids:
+                    continue
+                seen_ids.add(spec.model)
                 items.append(
                     {
                         "id": spec.model,
@@ -433,9 +530,14 @@ class ProviderPool:
 
     def _known_models(self) -> Dict[str, str]:
         known: Dict[str, str] = {}
-        for provider_name in PROVIDER_NAMES:
-            for spec in self.providers[provider_name].models():
-                known[spec.model] = provider_name
+        # Configured providers win a model id another provider also lists.
+        for configured in (True, False):
+            for provider_name in PROVIDER_NAMES:
+                provider = self.providers[provider_name]
+                if provider.configured != configured:
+                    continue
+                for spec in provider.models():
+                    known.setdefault(spec.model, provider_name)
         return known
 
     async def plan(self, requested_model: str) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
@@ -449,6 +551,16 @@ class ProviderPool:
                 provider = self.providers[provider_name]
                 if not provider.configured:
                     skipped.append({"provider": provider_name, "reason": "not_configured"})
+                    continue
+                quota_reason = await self.quota.exhausted_reason(provider_name)
+                if quota_reason:
+                    skipped.append(
+                        {
+                            "provider": provider_name,
+                            "reason": "daily_quota",
+                            "quota": quota_reason,
+                        }
+                    )
                     continue
                 for model_id in provider.routes():
                     if self.health.eligible(state, provider_name, model_id, now):
@@ -480,6 +592,15 @@ class ProviderPool:
                 "provider_not_configured",
                 "The provider for that model is not configured on this server.",
             )
+        quota_reason = await self.quota.exhausted_reason(provider_name)
+        if quota_reason:
+            raise PoolError(
+                429,
+                "daily_quota_exceeded",
+                "The provider's daily quota is used up; retry after the UTC daily reset.",
+                error_type="rate_limit_error",
+                retry_after=seconds_until_utc_midnight(),
+            )
         # An explicitly named model is attempted once, even when its circuit is open.
         return [{"provider": provider_name, "model": model}], skipped
 
@@ -496,12 +617,13 @@ class ProviderPool:
         if error_class == "timeout":
             return PoolError(504, "upstream_timeout", "The model did not answer in time.")
         if error_class == "rate_limited":
+            retry_after = result.retry_after or int(self.settings.rate_limit_cooldown_seconds)
             return PoolError(
                 429,
                 "rate_limit_exceeded",
                 "The model is rate limiting requests; retry shortly.",
                 error_type="rate_limit_error",
-                retry_after=int(self.settings.rate_limit_cooldown_seconds),
+                retry_after=int(retry_after),
             )
         if error_class == "invalid_request":
             return PoolError(
@@ -631,6 +753,8 @@ class ProviderPool:
             provider_name = cand["provider"]
             model_id = cand["model"]
             provider = self.providers[provider_name]
+            if await self.quota.exhausted_reason(provider_name):
+                continue
             result = await provider.complete(
                 model=model_id,
                 messages=messages,
@@ -639,13 +763,22 @@ class ProviderPool:
                 timeout=timeout or float(self.settings.request_timeout),
             )
             attempts.append(result.to_attempt())
+            await self.quota.record(
+                provider_name,
+                _int(clean_usage(result.usage).get("total_tokens")) if result.ok else 0,
+            )
             if result.ok:
                 await self.health.record_success(provider_name, model_id, result.elapsed_ms)
                 winner = result
                 break
             if result.error_class and result.error_class != "not_configured":
                 await self.health.record_failure(
-                    provider_name, model_id, result.error_class, result.status, result.error
+                    provider_name,
+                    model_id,
+                    result.error_class,
+                    result.status,
+                    result.error,
+                    result.retry_after,
                 )
             last_error = self._error_from(result)
             if result.error_class in REQUEST_CLASSES:
@@ -741,6 +874,8 @@ class ProviderPool:
             provider_name = cand["provider"]
             model_id = cand["model"]
             provider = self.providers[provider_name]
+            if await self.quota.exhausted_reason(provider_name):
+                continue
             emitted = False
             usage = empty_usage()
             usage_seen = False
@@ -799,6 +934,7 @@ class ProviderPool:
                             "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
                         }
                 attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
+                await self.quota.record(provider_name, _int(usage.get("total_tokens")))
                 await self.health.record_success(provider_name, model_id, attempt_ms)
                 attempts.append(
                     {
@@ -849,6 +985,7 @@ class ProviderPool:
                 return
             except ProviderCallError as exc:
                 attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
+                await self.quota.record(provider_name, _int(usage.get("total_tokens")))
                 attempts.append(
                     {
                         "provider": provider_name,
@@ -861,7 +998,12 @@ class ProviderPool:
                 )
                 if exc.error_class and exc.error_class != "not_configured":
                     await self.health.record_failure(
-                        provider_name, model_id, exc.error_class, exc.status, exc.message
+                        provider_name,
+                        model_id,
+                        exc.error_class,
+                        exc.status,
+                        exc.message,
+                        exc.retry_after,
                     )
                 last_error = self._error_from(
                     CompletionResult(
@@ -939,15 +1081,22 @@ class ProviderPool:
                         "last_success_at": entry.get("last_success_at") or "",
                     }
                 )
+            if not provider.configured:
+                key_source = "none"
+            elif getattr(provider, "keyless", False):
+                key_source = "keyless"
+            else:
+                key_source = "env"
             providers.append(
                 {
                     "provider": name,
                     "title": provider.title,
                     "configured": provider.configured,
-                    "key_source": "env" if provider.configured else "none",
+                    "key_source": key_source,
                     "circuit_open_until": _float(bucket.get("circuit_open_until")),
                     "last_error_class": bucket.get("last_error_class") or "",
                     "last_error_at": bucket.get("last_error_at") or "",
+                    "daily_quota": await self.quota.status(name),
                     "models": models,
                 }
             )

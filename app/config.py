@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
-from typing import List
+from typing import Dict, List
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     redis_url: str = ""
     redis_prefix: str = "petros_pools:"
 
-    # -- providers (keys live here / in the server environment only) -----
+    # -- keyed providers (keys live here / in the server environment only) -
     nvidia_api_key: str = ""
     nvidia_base: str = "https://integrate.api.nvidia.com"
     nvidia_timeout: float = 60.0
@@ -49,9 +49,62 @@ class Settings(BaseSettings):
     deepseek_model: str = "deepseek-flash"
     deepseek_timeout: float = 120.0
     deepseek_send_stream_options: bool = True
+    gemini_api_key: str = ""
+    gemini_base: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    gemini_models: str = "gemini-2.5-flash,gemini-3-flash-preview,gemini-flash-latest"
+    gemini_timeout: float = 90.0
+    openrouter_api_key: str = ""
+    openrouter_base: str = "https://openrouter.ai/api/v1"
+    openrouter_model: str = "openrouter/free"
+    openrouter_timeout: float = 90.0
+    # Optional free OpenAI-compatible gateway (for example the node's own
+    # router on http://127.0.0.1:18900/v1). Empty base disables it.
+    free_gateway_base: str = ""
+    free_gateway_api_key: str = ""
+    free_gateway_models: str = (
+        "deepseek-v4.1-flash-free,kimi-k3,particle-ai/particle-1:free,"
+        "nvidia/nemotron-3.5-super-vl:free,openrouter/free,kilo-auto/free,"
+        "liquid/lfm-3-1.7b:free,nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,"
+        "recursive/flint-v1.0:free,nvidia/nemotron-3-ultra-550b-a55b:free,"
+        "nvidia/nemotron-3.5-lightning:free,baidu/ernie-5.5-flash-preview:free"
+    )
+    free_gateway_timeout: float = 90.0
+
+    # -- keyless free sites (no provider key; enabled by default) ---------
+    pollinations_enabled: bool = True
+    pollinations_base: str = "https://text.pollinations.ai"
+    pollinations_model: str = "openai-fast"
+    pollinations_token: str = ""  # optional free token, not required
+    pollinations_referrer: str = "petros-token-pools"
+    pollinations_timeout: float = 90.0
+    # The Pollinations gateway serves its whole catalog and needs the token.
+    pollinations_gateway_base: str = "https://gen.pollinations.ai/v1"
+    pollinations_gateway_model: str = "openai/gpt-6.3-astra"
+    pollinations_gateway_timeout: float = 90.0
+    duckduckgo_enabled: bool = True
+    duckduckgo_base: str = "https://duckduckgo.com"
+    duckduckgo_model: str = "gpt-4o-mini"
+    duckduckgo_timeout: float = 60.0
+    # Off by default (its email gate and human check can hold a request).
+    aifree_enabled: bool = False
+    aifree_base: str = "https://aifreeforever.com"
+    aifree_model: str = "gpt-6-3-astra"
+    aifree_timeout: float = 90.0
+
+    # -- per-provider daily free-tier quotas (UTC day, 0 = unlimited) -----
+    # Comma separated name=count pairs, for example:
+    #   PETROS_PROVIDER_DAILY_REQUESTS=pollinations=50,duckduckgo=200,gemini=100
+    #   PETROS_PROVIDER_DAILY_TOKENS=pollinations=100000
+    # Counters are kept per provider per UTC day in the state store; an
+    # exhausted provider is skipped and the next one in the order answers.
+    provider_daily_requests: str = ""
+    provider_daily_tokens: str = ""
 
     # -- routing ---------------------------------------------------------
-    provider_order: str = "deepseek,nvidia"
+    provider_order: str = (
+        "deepseek,nvidia,gemini,openrouter,pollinations,pollinations_gateway,"
+        "duckduckgo,aifreeforever,freegateway"
+    )
     default_model: str = "petros-auto"
     default_max_tokens: int = 1024
     max_tokens_cap: int = 8192
@@ -74,6 +127,20 @@ class Settings(BaseSettings):
     nvidia_output_usd_per_1m: float = 0.0
     deepseek_input_usd_per_1m: float = 0.0
     deepseek_output_usd_per_1m: float = 0.0
+    gemini_input_usd_per_1m: float = 0.0
+    gemini_output_usd_per_1m: float = 0.0
+    openrouter_input_usd_per_1m: float = 0.0
+    openrouter_output_usd_per_1m: float = 0.0
+    pollinations_input_usd_per_1m: float = 0.0
+    pollinations_output_usd_per_1m: float = 0.0
+    pollinations_gateway_input_usd_per_1m: float = 0.0
+    pollinations_gateway_output_usd_per_1m: float = 0.0
+    duckduckgo_input_usd_per_1m: float = 0.0
+    duckduckgo_output_usd_per_1m: float = 0.0
+    aifreeforever_input_usd_per_1m: float = 0.0
+    aifreeforever_output_usd_per_1m: float = 0.0
+    freegateway_input_usd_per_1m: float = 0.0
+    freegateway_output_usd_per_1m: float = 0.0
 
     @property
     def api_key_list(self) -> List[str]:
@@ -81,13 +148,38 @@ class Settings(BaseSettings):
 
     @property
     def provider_order_list(self) -> List[str]:
-        known = ["deepseek", "nvidia"]
+        from .providers import PROVIDER_NAMES
+
+        known = list(PROVIDER_NAMES)
         order = [
             item.strip().lower()
             for item in (self.provider_order or "").split(",")
             if item.strip().lower() in known
         ]
         return order or known
+
+    def _quota_map(self, raw: str) -> Dict[str, int]:
+        limits: Dict[str, int] = {}
+        for item in (raw or "").split(","):
+            name, sep, value = item.partition("=")
+            if not sep:
+                continue
+            key = name.strip().lower()
+            try:
+                count = int(str(value).strip())
+            except (TypeError, ValueError):
+                continue
+            if key and count > 0:
+                limits[key] = count
+        return limits
+
+    @property
+    def daily_request_limits(self) -> Dict[str, int]:
+        return self._quota_map(self.provider_daily_requests)
+
+    @property
+    def daily_token_limits(self) -> Dict[str, int]:
+        return self._quota_map(self.provider_daily_tokens)
 
 
 @lru_cache(maxsize=1)
