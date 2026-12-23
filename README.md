@@ -156,6 +156,11 @@ All settings are environment variables (`PETROS_*`); see
 - `.github/workflows/ci.yml` — offline tests, Redis persistence tests, a real
   Docker deployment smoke test with container recreation, and the live
   provider acceptance job (runs only when repository secrets are set).
+- While this repository is private on an account whose GitHub Actions billing
+  is blocked, the identical commit is also pushed to the public CI mirror
+  <https://github.com/pedrammokarrami/Petros-Token-Pools-ci>, where all jobs
+  run. Make this repository public (or fix Actions billing) and CI runs here
+  directly.
 - Live provider acceptance is honest: with no `NVIDIA_API_KEY` /
   `DEEPSEEK_API_KEY` it reports `[SKIPPED]` and never fabricates a result.
 
