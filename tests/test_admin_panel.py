@@ -258,7 +258,11 @@ def test_keyless_sites_take_text_and_aifreeforever_takes_the_image_file(stub: An
         chat_call = [item for item in stub.requests if item["path"].endswith("/chat")][-1]
         assert chat_call["body"]["messages"][0]["content"] == "describe the HUD"
 
-        stub.queue("duckduckgo", {"mode": "error", "status": 503, "message": "ddg down"})
+        stub.queue(
+            "duckduckgo",
+            {"status_mode": "header"},
+            {"mode": "error", "status": 503, "message": "ddg down"},
+        )
         second = _chat(client, messages=[{"role": "user", "content": content}])
         assert second.status_code == 200, second.text
         assert second.json()["petros"]["provider"] == "aifreeforever"

@@ -98,7 +98,7 @@ class ApiFactory:
             "PETROS_DEFAULT_MAX_TOKENS": "1024",
             "PETROS_MAX_MESSAGES": "100",
             "PETROS_MAX_INPUT_CHARS": "200000",
-            "PETROS_MAX_REQUEST_BYTES": "1048576",
+            "PETROS_MAX_REQUEST_BYTES": "12582912",
             "PETROS_IDEMPOTENCY_TTL_S": "3600",
             "PETROS_NVIDIA_INPUT_USD_PER_1M": "0",
             "PETROS_NVIDIA_OUTPUT_USD_PER_1M": "0",
