@@ -110,12 +110,12 @@ class DailyQuota:
         return ""
 
     async def record(self, provider: str, tokens: int = 0) -> None:
-        request_limit, token_limit = self.limits(provider)
-        if request_limit <= 0 and token_limit <= 0:
-            return
+        # Counters are kept for every provider (not only the ones with a
+        # configured limit) so the daily use is visible in /admin/health and
+        # a limit added later applies to the same day.
         request_key, token_key = self._keys(provider)
         await self.store.incr(request_key, QUOTA_TTL_S, 1)
-        if token_limit > 0 and tokens > 0:
+        if tokens > 0:
             await self.store.incr(token_key, QUOTA_TTL_S, tokens)
 
     async def status(self, provider: str) -> Dict[str, Any]:

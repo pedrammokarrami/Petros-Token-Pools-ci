@@ -136,7 +136,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             # The HTML search page fallback token.
             self.state.record("duckduckgo", parsed.path, headers, parse_qs(parsed.query), method="GET")
-            self._send_text(200, '<html><body data-vqd="x">vqd="vqd-stub-html"</body></html>', "text/html")
+            self._send_text(200, '<html><body><script>vqd="vqd-stub-html"</script></body></html>', "text/html")
             return
         self.state.record(provider, parsed.path, headers, {}, method="GET")
         self._send_json(404, {"error": {"message": "not found"}})

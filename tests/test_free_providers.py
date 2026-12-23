@@ -251,7 +251,7 @@ def test_daily_request_quota_skips_provider_and_next_free_site_answers(stub: Any
             assert response.status_code == 200, response.text
             providers.append(response.json()["petros"]["provider"])
         assert providers == ["pollinations", "pollinations", "duckduckgo", "duckduckgo"]
-        assert stub.providers_requested() == [
+        assert [item["provider"] for item in stub.requests if item["method"] == "POST"] == [
             "pollinations",
             "pollinations",
             "duckduckgo",
@@ -311,7 +311,11 @@ def test_daily_quota_resets_on_the_next_utc_day(stub: Any, api: Any, monkeypatch
         quota = _health(client)["pollinations"]["daily_quota"]
         assert quota["day"] == "2026-01-06"
         assert quota["requests"] == 1
-        assert stub.providers_requested() == ["pollinations", "duckduckgo", "pollinations"]
+        assert [item["provider"] for item in stub.requests if item["method"] == "POST"] == [
+            "pollinations",
+            "duckduckgo",
+            "pollinations",
+        ]
 
 
 def test_explicit_model_on_an_exhausted_provider_is_429_with_retry_after(stub: Any, api: Any) -> None:
