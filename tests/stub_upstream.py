@@ -193,6 +193,16 @@ class StubUpstream:
         self.nvidia_base = self.url + "/nvidia"
         self.deepseek_base = self.url + "/deepseek"
 
+    @property
+    def requests(self) -> List[Dict[str, Any]]:
+        return self.state.requests
+
+    def queue(self, provider: str, *steps: Dict[str, Any]) -> None:
+        self.state.queue(provider, *steps)
+
+    def providers_requested(self) -> List[str]:
+        return self.state.providers_requested()
+
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
