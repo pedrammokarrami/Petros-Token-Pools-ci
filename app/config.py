@@ -110,7 +110,8 @@ class Settings(BaseSettings):
     max_tokens_cap: int = 8192
     max_messages: int = 100
     max_input_chars: int = 200_000
-    max_request_bytes: int = 1_048_576
+    # 12 MiB: media parts (image/audio/video frames) travel base64 in the body.
+    max_request_bytes: int = 12_582_912
     request_timeout: float = 90.0
     max_attempts: int = 3
     failure_threshold: int = 2

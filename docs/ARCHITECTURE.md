@@ -22,7 +22,8 @@ FastAPI app (app/main.py)
       │
       ▼
 StateStore (app/store.py): Redis when PETROS_REDIS_URL is set (usage,
-health/circuits, rate windows, idempotency; no expiry on ledger/health keys),
+health/circuits, rate windows, idempotency, daily quota counters and runtime
+limit overrides, managed API key hashes; no expiry on ledger/health keys),
 otherwise in-process memory
 ```
 
@@ -30,9 +31,11 @@ otherwise in-process memory
 
 | Component | File | Responsibility |
 |---|---|---|
-| API layer | `app/main.py` | OpenAI-compatible routes, auth, admin gate, validation, idempotency, SSE response wrapping, error handlers |
-| Provider pool | `app/pool.py` | Candidate planning, daily quotas, failover, streaming hub, circuit breaker, usage/cost ledger, operator views |
+| API layer | `app/main.py` | OpenAI-compatible routes, auth (environment + managed keys), admin gate, validation (text and media content parts), idempotency, SSE response wrapping, error handlers, operator endpoints and `/admin` panel shell |
+| Provider pool | `app/pool.py` | Candidate planning, daily quotas (with runtime overrides), failover, streaming hub, circuit breaker (with reset), usage/cost ledger, operator views |
 | Providers | `app/providers.py` | OpenAI-compatible HTTP client (non-stream + SSE parser), keyed and keyless provider subclasses (DeepSeek, NVIDIA, Gemini, OpenRouter, Pollinations classic/gateway, DuckDuckGo, AIFreeForever, free gateway), verified NVIDIA registry, exact usage parsing, failure classification, secret redaction |
+| Managed keys | `app/keys.py` | Operator-created API keys (SHA-256 hashes in the state store), labels, revocation, last-used timestamps |
+| Panel UI | `app/admin.html` | Single-file management panel (overview, providers/quotas, keys, usage, playground); no build step, no external assets |
 | State | `app/store.py` | Redis JSON/counter storage with TTL support and memory fallback |
 | Config | `app/config.py` | `PETROS_*` settings |
 | Utility | `app/utils.py` | `redact_secrets`, `redact_url`, timestamps |

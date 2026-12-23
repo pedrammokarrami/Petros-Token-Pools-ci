@@ -1,0 +1,1229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Petros Token Pools — Management</title>
+<style>
+  :root {
+    --bg: #060a13;
+    --bg-2: #0b1222;
+    --panel: rgba(16, 24, 42, 0.72);
+    --panel-solid: #111a2e;
+    --line: rgba(140, 172, 255, 0.14);
+    --line-strong: rgba(140, 172, 255, 0.28);
+    --txt: #e9f0fd;
+    --muted: #8ea1c4;
+    --accent: #5fe1ff;
+    --accent-2: #9d7bff;
+    --ok: #49e3a1;
+    --warn: #ffc65c;
+    --bad: #ff6b84;
+    --radius: 18px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    color: var(--txt);
+    background: var(--bg);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background:
+      radial-gradient(900px 520px at 12% -8%, rgba(95, 225, 255, 0.18), transparent 60%),
+      radial-gradient(800px 500px at 96% 4%, rgba(157, 123, 255, 0.16), transparent 62%),
+      radial-gradient(700px 600px at 60% 110%, rgba(73, 227, 161, 0.07), transparent 60%),
+      linear-gradient(180deg, var(--bg-2), var(--bg) 55%);
+  }
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.35;
+    background-image:
+      linear-gradient(rgba(140, 172, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(140, 172, 255, 0.05) 1px, transparent 1px);
+    background-size: 46px 46px;
+    mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 78%);
+  }
+  [hidden] { display: none !important; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--accent); }
+
+  /* ---------- glass surfaces ---------- */
+  .glass {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  /* ---------- login ---------- */
+  .login-wrap {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+  .login-card {
+    width: min(430px, 100%);
+    padding: 34px 30px 30px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 42px; height: 42px; border-radius: 13px; flex: none;
+    background: linear-gradient(140deg, var(--accent), var(--accent-2));
+    display: grid; place-items: center;
+    color: #041018; font-weight: 800; font-size: 15px; letter-spacing: -0.02em;
+    box-shadow: 0 10px 30px rgba(95, 225, 255, 0.25);
+  }
+  .brand-name { font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
+  .brand-sub { font-size: 12px; color: var(--muted); }
+  .login-card h1 { margin: 6px 0 0; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
+  .login-card p { margin: 0; color: var(--muted); font-size: 13px; }
+  .field { display: flex; flex-direction: column; gap: 7px; }
+  .field label { font-size: 12px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+  input[type="text"], input[type="password"], input[type="number"], select, textarea {
+    width: 100%;
+    background: rgba(6, 12, 24, 0.72);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 11px 13px;
+    color: var(--txt);
+    outline: none;
+    transition: border-color 0.18s, box-shadow 0.18s;
+  }
+  input:focus, select:focus, textarea:focus {
+    border-color: rgba(95, 225, 255, 0.55);
+    box-shadow: 0 0 0 3px rgba(95, 225, 255, 0.12);
+  }
+  textarea { resize: vertical; min-height: 96px; }
+  .btn {
+    border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 12px;
+    padding: 10px 15px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    font-weight: 600; letter-spacing: 0.01em;
+    transition: transform 0.12s, border-color 0.18s, background 0.18s;
+  }
+  .btn:hover { border-color: rgba(95, 225, 255, 0.5); background: rgba(95, 225, 255, 0.08); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    border-color: transparent;
+    color: #041018;
+    background: linear-gradient(135deg, var(--accent), #8fd4ff 45%, var(--accent-2));
+    box-shadow: 0 12px 30px rgba(95, 225, 255, 0.22);
+  }
+  .btn.primary:hover { filter: brightness(1.06); background: linear-gradient(135deg, var(--accent), #8fd4ff 45%, var(--accent-2)); }
+  .btn.danger { color: #ffd9df; border-color: rgba(255, 107, 132, 0.35); }
+  .btn.danger:hover { background: rgba(255, 107, 132, 0.12); border-color: rgba(255, 107, 132, 0.6); }
+  .btn.small { padding: 7px 11px; font-size: 12px; border-radius: 10px; }
+  .btn.block { width: 100%; }
+  .error-text { color: #ffb3c0; font-size: 13px; min-height: 18px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  code { font-family: var(--mono); font-size: 12px; }
+
+  /* ---------- shell ---------- */
+  .shell {
+    min-height: 100dvh;
+    display: grid;
+    grid-template-columns: 244px minmax(0, 1fr);
+  }
+  .sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    padding: 22px 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    border-radius: 0;
+    border-inline-end: 1px solid var(--line);
+    border-top: 0; border-bottom: 0; border-left: 0;
+  }
+  .nav { display: flex; flex-direction: column; gap: 5px; }
+  .nav button {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 12px;
+    padding: 10px 12px;
+    color: var(--muted);
+    font-weight: 600;
+    display: flex; align-items: center; gap: 10px;
+    transition: background 0.16s, color 0.16s, border-color 0.16s;
+  }
+  .nav button .ico { width: 18px; height: 18px; display: grid; place-items: center; opacity: 0.85; }
+  .nav button:hover { color: var(--txt); background: rgba(255, 255, 255, 0.04); }
+  .nav button.active {
+    color: var(--txt);
+    background: linear-gradient(120deg, rgba(95, 225, 255, 0.15), rgba(157, 123, 255, 0.1));
+    border-color: rgba(95, 225, 255, 0.28);
+  }
+  .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 10px; border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 12px; color: var(--muted);
+    width: fit-content;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(73, 227, 161, 0.65); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 10px rgba(255, 198, 92, 0.55); }
+  .dot.bad { background: var(--bad); box-shadow: 0 0 10px rgba(255, 107, 132, 0.6); }
+  .dot.idle { background: #5d7096; }
+  .mobile-brand { display: none; }
+
+  .main { padding: 26px clamp(16px, 3vw, 38px) 60px; min-width: 0; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    margin-bottom: 22px; flex-wrap: wrap;
+  }
+  .topbar h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+  .topbar .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; }
+
+  .view { display: flex; flex-direction: column; gap: 18px; animation: rise 0.22s ease; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; }
+  .stat { padding: 16px 17px; border-radius: 16px; }
+  .stat .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .stat .value { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .stat .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .stat.accent .value { color: var(--accent); }
+  .stat.good .value { color: var(--ok); }
+  .stat.bad .value { color: var(--bad); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .card { padding: 18px; border-radius: 16px; min-width: 0; }
+  .card h2, .card h3 { margin: 0 0 12px; font-size: 14px; letter-spacing: 0.01em; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .card-head h2, .card-head h3 { margin: 0; }
+  .section-note { color: var(--muted); font-size: 12px; margin: -4px 0 8px; }
+
+  .bar-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-top { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+  .bar-top span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .row-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(6, 12, 24, 0.45);
+    min-width: 0;
+  }
+  .row-item .grow { flex: 1; min-width: 0; }
+  .row-item .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-item .sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .tag.ok { color: #bdf5de; border-color: rgba(73, 227, 161, 0.35); background: rgba(73, 227, 161, 0.09); }
+  .tag.warn { color: #ffe4ad; border-color: rgba(255, 198, 92, 0.35); background: rgba(255, 198, 92, 0.09); }
+  .tag.bad { color: #ffd0d8; border-color: rgba(255, 107, 132, 0.38); background: rgba(255, 107, 132, 0.1); }
+  .tag.accent { color: #c8f5ff; border-color: rgba(95, 225, 255, 0.35); background: rgba(95, 225, 255, 0.09); }
+
+  .provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
+  .provider-card { padding: 17px; border-radius: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .provider-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .provider-head .title { font-weight: 700; font-size: 15px; }
+  .provider-head .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .quota-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; }
+  .quota-form .field label { font-size: 10px; }
+  .quota-form input { padding: 8px 10px; border-radius: 10px; }
+  .quota-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+  .models { display: flex; flex-direction: column; gap: 6px; }
+  .model-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 10px; border-radius: 10px;
+    background: rgba(6, 12, 24, 0.45);
+    border: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .model-row .name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model-row .meta { color: var(--muted); white-space: nowrap; }
+
+  .table-wrap { overflow-x: auto; border-radius: 14px; border: 1px solid var(--line); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 560px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; font-weight: 600; background: rgba(6, 12, 24, 0.55); }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:hover { background: rgba(95, 225, 255, 0.035); }
+
+  .key-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  .key-form .field { flex: 1; min-width: 220px; }
+  .presets { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+  .presets button {
+    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
+    border-radius: 999px; padding: 5px 11px; font-size: 12px; color: var(--muted);
+  }
+  .presets button:hover { color: var(--txt); border-color: rgba(95, 225, 255, 0.4); }
+  .reveal {
+    padding: 16px; border-radius: 14px;
+    border: 1px solid rgba(95, 225, 255, 0.35);
+    background: linear-gradient(135deg, rgba(95, 225, 255, 0.1), rgba(157, 123, 255, 0.08));
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .reveal .key-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .reveal code.key {
+    flex: 1; min-width: 220px; padding: 10px 12px; border-radius: 10px;
+    background: rgba(4, 9, 18, 0.8); border: 1px solid var(--line);
+    word-break: break-all; color: #c9f4ff; font-size: 13px;
+  }
+
+  .chat-log { display: flex; flex-direction: column; gap: 10px; min-height: 80px; max-height: 460px; overflow-y: auto; padding: 4px 2px; }
+  .msg { padding: 11px 13px; border-radius: 14px; border: 1px solid var(--line); max-width: 88%; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { align-self: flex-end; background: rgba(95, 225, 255, 0.1); border-color: rgba(95, 225, 255, 0.28); }
+  .msg.assistant { align-self: flex-start; background: rgba(6, 12, 24, 0.6); }
+  .msg.error { align-self: flex-start; color: #ffd0d8; border-color: rgba(255, 107, 132, 0.4); background: rgba(255, 107, 132, 0.08); }
+  .msg .msg-meta { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .composer { display: flex; flex-direction: column; gap: 10px; }
+  .composer-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+  .composer-row .field { flex: 1; min-width: 170px; }
+
+  .empty { color: var(--muted); font-size: 13px; padding: 14px 4px; }
+
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; z-index: 50;
+    padding: 11px 15px; border-radius: 12px;
+    background: rgba(12, 20, 36, 0.95); border: 1px solid var(--line-strong);
+    color: var(--txt); font-size: 13px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    opacity: 0; transform: translateY(8px); pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    max-width: min(360px, calc(100vw - 36px));
+  }
+  .toast.show { opacity: 1; transform: none; }
+  .toast.bad { border-color: rgba(255, 107, 132, 0.5); color: #ffd0d8; }
+
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+      position: static; height: auto; flex-direction: row; align-items: center;
+      gap: 10px; padding: 12px 14px;
+      border-inline-end: 0; border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+    }
+    .sidebar .brand { flex: none; }
+    .sidebar .brand-sub, .sidebar-foot .hint { display: none; }
+    .nav { flex-direction: row; gap: 4px; }
+    .nav button { padding: 8px 11px; white-space: nowrap; }
+    .nav button .label-full { display: none; }
+    .sidebar-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
+    .sidebar-foot .btn { padding: 8px 10px; }
+    .main { padding: 16px 14px 50px; }
+    .topbar { margin-bottom: 16px; }
+    .topbar h1 { font-size: 19px; }
+    .provider-grid { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<section id="login-view" class="login-wrap">
+  <form id="login-form" class="login-card glass" autocomplete="off">
+    <div class="brand">
+      <div class="brand-mark">P</div>
+      <div>
+        <div class="brand-name">Petros Token Pools</div>
+        <div class="brand-sub">AI provider pool · management panel</div>
+      </div>
+    </div>
+    <h1>Operator sign in</h1>
+    <p>Enter the admin token configured on the server as <code>PETROS_ADMIN_TOKEN</code> (sent as <code>X-Admin-Token</code>; it stays in this tab).</p>
+    <div class="field">
+      <label for="admin-token">Admin token</label>
+      <input id="admin-token" type="password" placeholder="••••••••••••••••" autocomplete="current-password" required>
+    </div>
+    <div id="login-error" class="error-text"></div>
+    <button class="btn primary block" type="submit">Open the panel</button>
+    <div class="hint">Keys, providers, quotas, circuits, usage and a test playground for every Aigameria site using this pool.</div>
+  </form>
+</section>
+
+<div id="app-view" class="shell" hidden>
+  <aside class="sidebar glass">
+    <div class="brand">
+      <div class="brand-mark">P</div>
+      <div>
+        <div class="brand-name">Petros Token Pools</div>
+        <div class="brand-sub" id="side-sub">AI provider pool</div>
+      </div>
+    </div>
+    <nav class="nav" aria-label="Panel sections">
+      <button type="button" data-view="overview" class="active">
+        <span class="ico" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+        </span><span>Overview</span>
+      </button>
+      <button type="button" data-view="providers">
+        <span class="ico" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v10H4z"/><path d="M8 7V4h8v3"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/></svg>
+        </span><span>Providers</span>
+      </button>
+      <button type="button" data-view="keys">
+        <span class="ico" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M17 12v3M20 12v2"/></svg>
+        </span><span>API keys</span>
+      </button>
+      <button type="button" data-view="usage">
+        <span class="ico" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M8 15v-4M12 15V8M16 15v-6"/></svg>
+        </span><span>Usage</span>
+      </button>
+      <button type="button" data-view="playground">
+        <span class="ico" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 6h14v10H9l-4 3V6z"/><path d="M9 10h6M9 13h4"/></svg>
+        </span><span>Playground</span>
+      </button>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="pill"><span id="redis-dot" class="dot idle"></span><span id="redis-text">redis —</span></span>
+      <button id="logout-btn" class="btn small" type="button">Sign out</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="view-title">Overview</h1>
+        <div class="sub" id="updated-at">Loading…</div>
+      </div>
+      <div class="topbar-actions">
+        <button id="refresh-btn" class="btn small" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <!-- Overview -->
+    <section id="view-overview" class="view">
+      <div class="stats" id="overview-stats"></div>
+      <div class="grid-2">
+        <div class="card glass">
+          <div class="card-head"><h2>Provider mix</h2><span class="hint">requests recorded</span></div>
+          <div id="overview-mix"></div>
+        </div>
+        <div class="card glass">
+          <div class="card-head"><h2>Provider readiness</h2><a class="hint" href="#" data-goto="providers">Manage →</a></div>
+          <div id="overview-health" class="list"></div>
+        </div>
+      </div>
+      <div class="card glass">
+        <div class="card-head"><h2>Recent requests</h2><a class="hint" href="#" data-goto="usage">All usage →</a></div>
+        <div id="overview-recent"></div>
+      </div>
+    </section>
+
+    <!-- Providers -->
+    <section id="view-providers" class="view" hidden>
+      <div class="card glass" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <h2 style="margin-bottom:4px">Providers &amp; daily quotas</h2>
+          <div class="hint">Quotas are counted per UTC day. 0 means unlimited; “Use env default” removes the runtime override.</div>
+        </div>
+        <button id="reset-all-circuits" class="btn small" type="button">Reset all circuits</button>
+      </div>
+      <div id="providers-grid" class="provider-grid"></div>
+    </section>
+
+    <!-- Keys -->
+    <section id="view-keys" class="view" hidden>
+      <div class="card glass">
+        <h2>Create an API key for a site</h2>
+        <div class="section-note">Each Aigameria site gets its own key and label so the usage ledger shows where requests come from. The key is shown once — only its hash is stored.</div>
+        <form id="key-form" class="key-form">
+          <div class="field">
+            <label for="key-label">Site / label</label>
+            <input id="key-label" type="text" maxlength="60" placeholder="Aigameria site" required>
+          </div>
+          <button class="btn primary" type="submit">Create key</button>
+        </form>
+        <div class="presets" id="key-presets">
+          <button type="button" data-label="Aigameria site">Aigameria site</button>
+          <button type="button" data-label="Aigameria Coach backend">Aigameria Coach backend</button>
+          <button type="button" data-label="Aipetros Coach Room">Aipetros Coach Room</button>
+          <button type="button" data-label="Game Coaching Room">Game Coaching Room</button>
+          <button type="button" data-label="Code Studio">Code Studio</button>
+          <button type="button" data-label="Aigameria Voice">Aigameria Voice</button>
+          <button type="button" data-label="Aigameria Matches">Aigameria Matches</button>
+        </div>
+        <div id="new-key" hidden style="margin-top:14px"></div>
+      </div>
+      <div class="card glass">
+        <div class="card-head"><h2>Managed keys</h2><span class="hint" id="env-key-note"></span></div>
+        <div id="keys-table"></div>
+      </div>
+    </section>
+
+    <!-- Usage -->
+    <section id="view-usage" class="view" hidden>
+      <div class="stats" id="usage-stats"></div>
+      <div class="card glass">
+        <h2>By provider</h2>
+        <div id="usage-providers"></div>
+      </div>
+      <div class="card glass">
+        <h2>By model</h2>
+        <div id="usage-models"></div>
+      </div>
+      <div class="card glass">
+        <div class="card-head"><h2>Recent requests</h2><span class="hint">last 50, newest first</span></div>
+        <div id="usage-recent"></div>
+      </div>
+    </section>
+
+    <!-- Playground -->
+    <section id="view-playground" class="view" hidden>
+      <div class="card glass">
+        <div class="card-head">
+          <div>
+            <h2>Test the pool</h2>
+            <div class="hint">Runs a real completion through <code>petros-auto</code> routing and records it as an operator request.</div>
+          </div>
+          <button id="clear-chat" class="btn small" type="button">Clear</button>
+        </div>
+        <div id="chat-log" class="chat-log" aria-live="polite">
+          <div class="empty" id="chat-empty">No messages yet. Ask something to test the pool.</div>
+        </div>
+        <form id="chat-form" class="composer" style="margin-top:14px">
+          <textarea id="chat-prompt" placeholder="Ask the pool something…" rows="3"></textarea>
+          <div class="composer-row">
+            <div class="field" style="max-width:260px">
+              <label for="chat-model">Model</label>
+              <select id="chat-model"><option value="petros-auto">petros-auto</option></select>
+            </div>
+            <div class="field" style="max-width:130px">
+              <label for="chat-temp">Temperature</label>
+              <input id="chat-temp" type="number" min="0" max="2" step="0.1" value="0.4">
+            </div>
+            <div class="field" style="max-width:150px">
+              <label for="chat-max">Max tokens</label>
+              <input id="chat-max" type="number" min="1" max="8192" step="1" value="512">
+            </div>
+            <button class="btn primary" type="submit" id="chat-send">Send</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var TOKEN_KEY = 'petros.admin.token';
+  var state = {
+    token: '',
+    usage: null,
+    health: null,
+    keys: null,
+    quotas: null,
+    view: 'overview',
+    chat: [],
+    busy: false
+  };
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function fmtNum(value) {
+    var n = Number(value || 0);
+    if (!isFinite(n)) return '0';
+    return n.toLocaleString('en-US');
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString();
+  }
+
+  function fmtAgo(iso) {
+    if (!iso) return 'never';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    var diff = Math.max(0, Date.now() - d.getTime());
+    if (diff < 60000) return Math.floor(diff / 1000) + 's ago';
+    if (diff < 3600000) return Math.floor(diff / 60000) + 'm ago';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + 'h ago';
+    return Math.floor(diff / 86400000) + 'd ago';
+  }
+
+  function toast(message, bad) {
+    var el = $('toast');
+    el.textContent = String(message || '');
+    el.className = 'toast show' + (bad ? ' bad' : '');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { el.className = 'toast'; }, 3200);
+  }
+
+  function setTitle(text) { $('view-title').textContent = text; }
+
+  async function api(path, options) {
+    options = options || {};
+    var headers = { 'Accept': 'application/json' };
+    if (state.token) headers['X-Admin-Token'] = state.token;
+    var init = { method: options.method || 'GET', headers: headers };
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(options.body);
+    }
+    var response;
+    try {
+      response = await fetch(path, init);
+    } catch (err) {
+      throw new Error('The server did not answer (' + (err && err.message ? err.message : 'network') + ').');
+    }
+    var text = await response.text();
+    var body = {};
+    if (text) {
+      try { body = JSON.parse(text); } catch (err) { body = { raw: text }; }
+    }
+    if (!response.ok) {
+      var failure = new Error(
+        (body && body.error && body.error.message) || ('Request failed with HTTP ' + response.status)
+      );
+      failure.status = response.status;
+      failure.code = body && body.error && body.error.code;
+      throw failure;
+    }
+    return body;
+  }
+
+  /* ---------------- login ---------------- */
+  function showLogin(message) {
+    $('app-view').hidden = true;
+    $('login-view').hidden = false;
+    $('login-error').textContent = message || '';
+    $('admin-token').focus();
+  }
+
+  function showApp() {
+    $('login-view').hidden = true;
+    $('app-view').hidden = false;
+  }
+
+  async function signIn(token) {
+    state.token = token;
+    try {
+      await api('/admin/usage');
+    } catch (err) {
+      state.token = '';
+      showLogin(err && err.status === 403 ? 'That admin token was rejected.' : (err.message || 'Sign in failed.'));
+      return false;
+    }
+    try { sessionStorage.setItem(TOKEN_KEY, token); } catch (err) { /* private mode */ }
+    showApp();
+    await loadAll();
+    return true;
+  }
+
+  $('login-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var token = $('admin-token').value.trim();
+    if (!token) return;
+    signIn(token);
+  });
+
+  $('logout-btn').addEventListener('click', function () {
+    state.token = '';
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (err) { /* ignore */ }
+    showLogin('');
+  });
+
+  /* ---------------- navigation ---------------- */
+  var TITLES = {
+    overview: 'Overview',
+    providers: 'Providers',
+    keys: 'API keys',
+    usage: 'Usage',
+    playground: 'Playground'
+  };
+
+  function setView(name) {
+    state.view = name;
+    Array.prototype.forEach.call(document.querySelectorAll('.nav button'), function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-view') === name);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.view'), function (section) {
+      section.hidden = section.id !== ('view-' + name);
+    });
+    setTitle(TITLES[name] || name);
+    if (name === 'playground') $('chat-prompt').focus();
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.nav button'), function (btn) {
+    btn.addEventListener('click', function () { setView(btn.getAttribute('data-view')); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-goto]'), function (link) {
+    link.addEventListener('click', function (event) {
+      event.preventDefault();
+      setView(link.getAttribute('data-goto'));
+    });
+  });
+
+  /* ---------------- loading ---------------- */
+  async function loadAll() {
+    if (!state.token || state.busy) return;
+    state.busy = true;
+    try {
+      var results = await Promise.all([
+        api('/admin/usage'),
+        api('/admin/health'),
+        api('/admin/keys'),
+        api('/admin/quotas')
+      ]);
+      state.usage = results[0];
+      state.health = results[1];
+      state.keys = results[2];
+      state.quotas = results[3];
+      renderAll();
+      $('updated-at').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) {
+        showLogin('Your session ended. Enter the admin token again.');
+      } else {
+        toast(err.message || 'Could not load the panel data.', true);
+        $('updated-at').textContent = 'Load failed';
+      }
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  $('refresh-btn').addEventListener('click', function () { loadAll(); });
+
+  function renderAll() {
+    renderOverview();
+    if (!isEditingProviders()) renderProviders();
+    renderKeys();
+    renderUsage();
+    renderPlaygroundModels();
+    renderBadges();
+  }
+
+  function isEditingProviders() {
+    var active = document.activeElement;
+    return Boolean(active && active.tagName === 'INPUT' && active.closest('#view-providers'));
+  }
+
+  function renderBadges() {
+    var redis = state.usage && state.usage.redis;
+    var ok = redis === 'ok';
+    $('redis-dot').className = 'dot ' + (ok ? 'ok' : 'warn');
+    $('redis-text').textContent = ok ? 'redis connected' : 'redis memory-only';
+  }
+
+  function providerStatus(provider) {
+    var now = Date.now() / 1000;
+    if (!provider.configured) return { label: 'not configured', tone: 'idle', dot: 'idle' };
+    if (Number(provider.circuit_open_until || 0) > now) return { label: 'circuit open', tone: 'bad', dot: 'bad' };
+    var worst = null;
+    (provider.models || []).forEach(function (model) {
+      var status = model.status || 'unverified';
+      if (status === 'unavailable') worst = 'unavailable';
+      else if (status === 'degraded' && worst !== 'unavailable') worst = 'degraded';
+      else if (status === 'healthy' && !worst) worst = 'healthy';
+    });
+    if (worst === 'unavailable') return { label: 'unavailable', tone: 'bad', dot: 'bad' };
+    if (worst === 'degraded') return { label: 'degraded', tone: 'warn', dot: 'warn' };
+    if (worst === 'healthy') return { label: 'healthy', tone: 'ok', dot: 'ok' };
+    return { label: 'ready', tone: 'accent', dot: 'ok' };
+  }
+
+  function quotaBar(quota) {
+    var requests = Number(quota.requests || 0);
+    var reqLimit = Number(quota.requests_limit || 0);
+    var tokens = Number(quota.tokens || 0);
+    var tokLimit = Number(quota.tokens_limit || 0);
+    var parts = [];
+    var reqPct = reqLimit > 0 ? Math.min(100, Math.round((requests / reqLimit) * 100)) : 0;
+    parts.push(
+      '<div class="bar-row"><div class="bar-top"><span>Daily requests</span><span>' +
+      fmtNum(requests) + ' / ' + (reqLimit > 0 ? fmtNum(reqLimit) : '∞') + '</span></div>' +
+      '<div class="bar"><i style="width:' + (reqLimit > 0 ? reqPct : Math.min(100, requests > 0 ? 100 : 0)) + '%"></i></div></div>'
+    );
+    if (tokLimit > 0 || tokens > 0) {
+      var tokPct = tokLimit > 0 ? Math.min(100, Math.round((tokens / tokLimit) * 100)) : 100;
+      parts.push(
+        '<div class="bar-row"><div class="bar-top"><span>Daily tokens</span><span>' +
+        fmtNum(tokens) + ' / ' + (tokLimit > 0 ? fmtNum(tokLimit) : '∞') + '</span></div>' +
+        '<div class="bar"><i style="width:' + tokPct + '%"></i></div></div>'
+      );
+    }
+    return parts.join('');
+  }
+
+  /* ---------------- overview ---------------- */
+  function renderOverview() {
+    var totals = (state.usage && state.usage.totals) || {};
+    var providers = (state.health && state.health.providers) || [];
+    var configured = providers.filter(function (p) { return p.configured; }).length;
+    var enabledKeys = ((state.keys && state.keys.keys) || []).filter(function (k) { return k.enabled; }).length +
+      Number((state.keys && state.keys.env_key_count) || 0);
+
+    $('overview-stats').innerHTML = [
+      statCard('Requests', fmtNum(totals.requests), 'recorded total', 'accent'),
+      statCard('Errors', fmtNum(totals.errors), 'failed requests', Number(totals.errors || 0) > 0 ? 'bad' : ''),
+      statCard('Tokens', fmtNum(totals.total_tokens), fmtNum(totals.prompt_tokens) + ' in · ' + fmtNum(totals.completion_tokens) + ' out', 'good'),
+      statCard('Recorded cost', '$' + Number(totals.cost_usd || 0).toFixed(4), 'from configured rates', ''),
+      statCard('Providers', configured + ' / ' + providers.length, 'configured · ready', configured > 0 ? 'accent' : 'bad'),
+      statCard('API keys', fmtNum(enabledKeys), 'managed + environment', '')
+    ].join('');
+
+    var mix = (state.usage && state.usage.providers) || {};
+    var rows = Object.keys(mix).map(function (name) {
+      return { name: name, requests: Number(mix[name].requests || 0), tokens: Number(mix[name].total_tokens || 0) };
+    }).filter(function (row) { return row.requests > 0 || row.tokens > 0; })
+      .sort(function (a, b) { return b.requests - a.requests; });
+    var totalRequests = rows.reduce(function (sum, row) { return sum + row.requests; }, 0) || 1;
+    $('overview-mix').innerHTML = rows.length
+      ? rows.map(function (row) {
+          var pct = Math.round((row.requests / totalRequests) * 100);
+          return '<div class="bar-row"><div class="bar-top"><span>' + esc(row.name) + '</span><span>' +
+            fmtNum(row.requests) + ' req · ' + fmtNum(row.tokens) + ' tok</span></div>' +
+            '<div class="bar"><i style="width:' + Math.max(2, pct) + '%"></i></div></div>';
+        }).join('')
+      : '<div class="empty">No requests recorded yet.</div>';
+
+    $('overview-health').innerHTML = providers.map(function (provider) {
+      var status = providerStatus(provider);
+      return '<div class="row-item"><span class="dot ' + status.dot + '"></span>' +
+        '<div class="grow"><div class="title">' + esc(provider.title || provider.provider) + '</div>' +
+        '<div class="sub">' + esc(provider.provider) + ' · ' + esc(provider.key_source || '') + '</div></div>' +
+        '<span class="tag ' + status.tone + '">' + esc(status.label) + '</span></div>';
+    }).join('') || '<div class="empty">No providers.</div>';
+
+    renderRecent($('overview-recent'), ((state.usage && state.usage.recent) || []).slice(-5).reverse());
+  }
+
+  function statCard(label, value, meta, tone) {
+    return '<div class="stat glass ' + (tone || '') + '"><div class="label">' + esc(label) + '</div>' +
+      '<div class="value">' + esc(value) + '</div><div class="meta">' + esc(meta) + '</div></div>';
+  }
+
+  function renderRecent(container, items) {
+    if (!items || !items.length) {
+      container.innerHTML = '<div class="empty">Nothing here yet.</div>';
+      return;
+    }
+    container.innerHTML = '<div class="list">' + items.map(function (item) {
+      var ok = item.success !== false;
+      return '<div class="row-item"><span class="dot ' + (ok ? 'ok' : 'bad') + '"></span>' +
+        '<div class="grow"><div class="title">' + esc(item.resolved_model || item.requested_model || '—') + '</div>' +
+        '<div class="sub">' + esc(item.provider || '—') + ' · ' + esc(item.at || '') + ' · key ' + esc(item.api_key_id || '—') + '</div></div>' +
+        '<span class="tag">' + fmtNum((item.usage && item.usage.total_tokens) || 0) + ' tok</span>' +
+        '<span class="tag ' + (ok ? 'ok' : 'bad') + '">' + (ok ? 'ok' : esc(item.error_class || 'failed')) + '</span></div>';
+    }).join('') + '</div>';
+  }
+
+  /* ---------------- providers ---------------- */
+  function renderProviders() {
+    var providers = (state.health && state.health.providers) || [];
+    var quotasByProvider = {};
+    ((state.quotas && state.quotas.quotas) || []).forEach(function (row) {
+      quotasByProvider[row.provider] = row;
+    });
+    $('providers-grid').innerHTML = providers.map(function (provider) {
+      var status = providerStatus(provider);
+      var quota = provider.daily_quota || { requests: 0, requests_limit: 0, tokens: 0, tokens_limit: 0 };
+      var limits = quotasByProvider[provider.provider] || {};
+      var models = (provider.models || []).map(function (model) {
+        var ok = model.status === 'healthy';
+        var tone = model.status === 'unavailable' ? 'bad' : (model.status === 'degraded' ? 'warn' : (ok ? 'ok' : ''));
+        return '<div class="model-row"><span class="name" title="' + esc(model.model) + '">' + esc(model.model) + '</span>' +
+          '<span class="meta"><span class="tag ' + tone + '">' + esc(model.status || 'unverified') + '</span> ' +
+          (model.latency_ms ? fmtNum(model.latency_ms) + ' ms' : '') + '</span></div>';
+      }).join('');
+      var circuitUntil = Number(provider.circuit_open_until || 0);
+      var circuitNote = circuitUntil > Date.now() / 1000
+        ? 'open until ' + new Date(circuitUntil * 1000).toLocaleTimeString()
+        : 'closed';
+      return '<div class="provider-card glass">' +
+        '<div class="provider-head"><div><div class="title">' + esc(provider.title || provider.provider) + '</div>' +
+        '<div class="sub">' + esc(provider.provider) + ' · ' + esc(provider.key_source || 'none') + ' · circuit ' + esc(circuitNote) + '</div></div>' +
+        '<span class="tag ' + status.tone + '"><span class="dot ' + status.dot + '"></span>' + esc(status.label) + '</span></div>' +
+        quotaBar(quota) +
+        '<div class="quota-form" data-provider="' + esc(provider.provider) + '">' +
+        '<div class="field"><label>Daily request limit</label>' +
+        '<input type="number" min="0" step="1" data-kind="requests" placeholder="env: ' + esc(limits.requests_env == null ? 0 : limits.requests_env) + '" value="' + esc(limits.requests == null ? 0 : limits.requests) + '"></div>' +
+        '<div class="field"><label>Daily token limit</label>' +
+        '<input type="number" min="0" step="1" data-kind="tokens" placeholder="env: ' + esc(limits.tokens_env == null ? 0 : limits.tokens_env) + '" value="' + esc(limits.tokens == null ? 0 : limits.tokens) + '"></div>' +
+        '</div>' +
+        '<div class="quota-actions">' +
+        '<button class="btn small primary" type="button" data-save-quota="' + esc(provider.provider) + '">Save limits</button>' +
+        '<button class="btn small" type="button" data-env-quota="' + esc(provider.provider) + '" title="Remove the runtime override and use the environment limits">Use env default</button>' +
+        '<button class="btn small" type="button" data-reset-circuit="' + esc(provider.provider) + '">Reset circuit</button>' +
+        '</div>' +
+        '<div class="models">' + (models || '<div class="empty">No models registered for this provider.</div>') + '</div>' +
+        '</div>';
+    }).join('') || '<div class="empty">No providers.</div>';
+  }
+
+  function quotaInputs(providerName) {
+    var form = document.querySelector('.quota-form[data-provider="' + providerName.replace(/"/g, '\\"') + '"]');
+    if (!form) return null;
+    var requests = form.querySelector('input[data-kind="requests"]');
+    var tokens = form.querySelector('input[data-kind="tokens"]');
+    return { requests: requests, tokens: tokens };
+  }
+
+  document.addEventListener('click', async function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var saveBtn = target.closest('[data-save-quota]');
+    if (saveBtn) {
+      var provider = saveBtn.getAttribute('data-save-quota');
+      var inputs = quotaInputs(provider);
+      if (!inputs) return;
+      var requests = Number(inputs.requests.value || 0);
+      var tokens = Number(inputs.tokens.value || 0);
+      if (!isFinite(requests) || requests < 0 || !isFinite(tokens) || tokens < 0) {
+        toast('Limits must be non-negative numbers.', true);
+        return;
+      }
+      saveBtn.disabled = true;
+      try {
+        await api('/admin/quotas', { method: 'PUT', body: { updates: (function () { var u = {}; u[provider] = { requests: Math.round(requests), tokens: Math.round(tokens) }; return u; })() } });
+        toast('Daily limits saved for ' + provider + '.');
+        await loadAll();
+      } catch (err) {
+        toast(err.message || 'Could not save the limits.', true);
+      } finally {
+        saveBtn.disabled = false;
+      }
+      return;
+    }
+    var envBtn = target.closest('[data-env-quota]');
+    if (envBtn) {
+      var envProvider = envBtn.getAttribute('data-env-quota');
+      try {
+        await api('/admin/quotas', { method: 'PUT', body: { updates: (function () { var u = {}; u[envProvider] = { requests: null, tokens: null }; return u; })() } });
+        toast('Using environment limits for ' + envProvider + '.');
+        await loadAll();
+      } catch (err) {
+        toast(err.message || 'Could not reset the limits.', true);
+      }
+      return;
+    }
+    var circuitBtn = target.closest('[data-reset-circuit]');
+    if (circuitBtn) {
+      var circuitProvider = circuitBtn.getAttribute('data-reset-circuit');
+      try {
+        await api('/admin/circuits/reset', { method: 'POST', body: { provider: circuitProvider } });
+        toast('Circuit reset for ' + circuitProvider + '.');
+        await loadAll();
+      } catch (err) {
+        toast(err.message || 'Could not reset the circuit.', true);
+      }
+      return;
+    }
+  });
+
+  $('reset-all-circuits').addEventListener('click', async function () {
+    try {
+      await api('/admin/circuits/reset', { method: 'POST', body: {} });
+      toast('All circuits reset.');
+      await loadAll();
+    } catch (err) {
+      toast(err.message || 'Could not reset the circuits.', true);
+    }
+  });
+
+  /* ---------------- keys ---------------- */
+  function renderKeys() {
+    var keys = (state.keys && state.keys.keys) || [];
+    var envCount = Number((state.keys && state.keys.env_key_count) || 0);
+    $('env-key-note').textContent = envCount > 0
+      ? envCount + ' environment key(s) (PETROS_API_KEYS) are also accepted'
+      : 'No environment keys; managed keys only';
+
+    if (!keys.length) {
+      $('keys-table').innerHTML = '<div class="empty">No managed keys yet. Create one above for each site.</div>';
+      return;
+    }
+    $('keys-table').innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>Label</th><th>Key prefix</th><th>Created</th><th>Last used</th><th>Status</th><th></th>' +
+      '</tr></thead><tbody>' + keys.map(function (key) {
+        return '<tr><td><strong>' + esc(key.label) + '</strong></td>' +
+          '<td class="mono">' + esc(key.prefix) + '…</td>' +
+          '<td>' + esc(fmtTime(key.created_at)) + '</td>' +
+          '<td>' + esc(fmtAgo(key.last_used_at)) + '</td>' +
+          '<td><span class="tag ' + (key.enabled ? 'ok' : 'bad') + '">' + (key.enabled ? 'active' : 'revoked') + '</span></td>' +
+          '<td><button class="btn small danger" type="button" data-revoke="' + esc(key.id) + '">Revoke</button></td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('#key-presets button'), function (btn) {
+    btn.addEventListener('click', function () {
+      $('key-label').value = btn.getAttribute('data-label') || '';
+      $('key-label').focus();
+    });
+  });
+
+  $('key-form').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    var label = $('key-label').value.trim();
+    if (!label) return;
+    var button = event.submitter || event.target.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    try {
+      var body = await api('/admin/keys', { method: 'POST', body: { label: label } });
+      var box = $('new-key');
+      box.hidden = false;
+      box.innerHTML = '<div class="reveal"><div><strong>New key for ' + esc(body.record.label) + '</strong>' +
+        '<div class="hint">Copy it now — it is shown only once and only its hash is stored.</div></div>' +
+        '<div class="key-line"><code class="key" id="new-key-value">' + esc(body.key) + '</code>' +
+        '<button class="btn small primary" type="button" id="copy-key">Copy</button></div></div>';
+      $('key-label').value = '';
+      $('copy-key').addEventListener('click', async function () {
+        try {
+          await navigator.clipboard.writeText(body.key);
+          toast('Key copied.');
+        } catch (err) {
+          var range = document.createRange();
+          range.selectNodeContents($('new-key-value'));
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          toast('Key selected — copy it from the highlighted text.');
+        }
+      });
+      await loadAll();
+    } catch (err) {
+      toast(err.message || 'Could not create the key.', true);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
+
+  document.addEventListener('click', async function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var revokeBtn = target.closest('[data-revoke]');
+    if (!revokeBtn) return;
+    var id = revokeBtn.getAttribute('data-revoke');
+    if (!window.confirm('Revoke this API key? Requests using it will be refused.')) return;
+    revokeBtn.disabled = true;
+    try {
+      await api('/admin/keys/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast('Key revoked.');
+      await loadAll();
+    } catch (err) {
+      toast(err.message || 'Could not revoke the key.', true);
+      revokeBtn.disabled = false;
+    }
+  });
+
+  /* ---------------- usage ---------------- */
+  function renderUsage() {
+    var totals = (state.usage && state.usage.totals) || {};
+    $('usage-stats').innerHTML = [
+      statCard('Requests', fmtNum(totals.requests), 'all time', 'accent'),
+      statCard('Errors', fmtNum(totals.errors), 'failed', Number(totals.errors || 0) > 0 ? 'bad' : ''),
+      statCard('Total tokens', fmtNum(totals.total_tokens), fmtNum(totals.prompt_tokens) + ' in · ' + fmtNum(totals.completion_tokens) + ' out', 'good'),
+      statCard('Reasoning tokens', fmtNum(totals.reasoning_tokens), 'from provider usage', ''),
+      statCard('Cached tokens', fmtNum(totals.cached_tokens), 'from provider usage', ''),
+      statCard('Cost', '$' + Number(totals.cost_usd || 0).toFixed(4), 'configured rates', '')
+    ].join('');
+
+    var providers = (state.usage && state.usage.providers) || {};
+    var providerRows = Object.keys(providers).map(function (name) {
+      var p = providers[name] || {};
+      return '<tr><td>' + esc(name) + '</td><td class="num">' + fmtNum(p.requests) + '</td>' +
+        '<td class="num">' + fmtNum(p.errors) + '</td><td class="num">' + fmtNum(p.total_tokens) + '</td>' +
+        '<td class="num">$' + Number(p.cost_usd || 0).toFixed(4) + '</td></tr>';
+    }).join('');
+    $('usage-providers').innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>Provider</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Tokens</th><th class="num">Cost</th>' +
+      '</tr></thead><tbody>' + providerRows + '</tbody></table></div>';
+
+    var models = (state.usage && state.usage.models) || {};
+    var modelNames = Object.keys(models).sort(function (a, b) {
+      return Number(models[b].total_tokens || 0) - Number(models[a].total_tokens || 0);
+    });
+    $('usage-models').innerHTML = modelNames.length
+      ? '<div class="table-wrap"><table><thead><tr>' +
+        '<th>Model</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Tokens</th>' +
+        '</tr></thead><tbody>' + modelNames.map(function (name) {
+          var m = models[name] || {};
+          return '<tr><td class="mono">' + esc(name) + '</td><td class="num">' + fmtNum(m.requests) + '</td>' +
+            '<td class="num">' + fmtNum(m.errors) + '</td><td class="num">' + fmtNum(m.total_tokens) + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+      : '<div class="empty">No model usage recorded yet.</div>';
+
+    var recent = ((state.usage && state.usage.recent) || []).slice().reverse();
+    if (!recent.length) {
+      $('usage-recent').innerHTML = '<div class="empty">No requests recorded yet.</div>';
+      return;
+    }
+    $('usage-recent').innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>Time</th><th>Provider</th><th>Model</th><th>Key</th><th class="num">Tokens</th><th class="num">Elapsed</th><th>Result</th>' +
+      '</tr></thead><tbody>' + recent.map(function (item) {
+        var ok = item.success !== false;
+        return '<tr><td>' + esc(fmtTime(item.at)) + '</td><td>' + esc(item.provider || '—') + '</td>' +
+          '<td class="mono">' + esc(item.resolved_model || item.requested_model || '—') + '</td>' +
+          '<td class="mono">' + esc(item.api_key_id || '—') + '</td>' +
+          '<td class="num">' + fmtNum((item.usage && item.usage.total_tokens) || 0) + '</td>' +
+          '<td class="num">' + fmtNum(item.elapsed_ms) + ' ms</td>' +
+          '<td><span class="tag ' + (ok ? 'ok' : 'bad') + '">' + (ok ? 'ok' : esc(item.error_class || 'failed')) + '</span></td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  /* ---------------- playground ---------------- */
+  function renderPlaygroundModels() {
+    var select = $('chat-model');
+    var current = select.value || 'petros-auto';
+    var options = [{ id: 'petros-auto', label: 'petros-auto (auto route)' }];
+    var seen = { 'petros-auto': true };
+    var providers = (state.health && state.health.providers) || [];
+    providers.forEach(function (provider) {
+      if (!provider.configured) return;
+      (provider.models || []).forEach(function (model) {
+        if (!model.model || seen[model.model]) return;
+        seen[model.model] = true;
+        options.push({ id: model.model, label: model.model + ' · ' + (provider.provider || '') });
+      });
+    });
+    select.innerHTML = options.map(function (option) {
+      return '<option value="' + esc(option.id) + '">' + esc(option.label) + '</option>';
+    }).join('');
+    if (seen[current]) select.value = current;
+  }
+
+  function renderChat() {
+    var log = $('chat-log');
+    if (!state.chat.length) {
+      log.innerHTML = '<div class="empty" id="chat-empty">No messages yet. Ask something to test the pool.</div>';
+      return;
+    }
+    log.innerHTML = state.chat.map(function (entry) {
+      if (entry.role === 'user') {
+        return '<div class="msg user">' + esc(entry.content) + '</div>';
+      }
+      if (entry.role === 'error') {
+        return '<div class="msg error">' + esc(entry.content) + '</div>';
+      }
+      var meta = entry.meta || {};
+      return '<div class="msg assistant">' + esc(entry.content) +
+        '<div class="msg-meta">' +
+        (meta.provider ? '<span class="tag accent">' + esc(meta.provider) + '</span>' : '') +
+        (meta.model ? '<span class="tag">' + esc(meta.model) + '</span>' : '') +
+        (meta.elapsed_ms != null ? '<span class="tag">' + fmtNum(meta.elapsed_ms) + ' ms</span>' : '') +
+        (meta.attempts ? '<span class="tag">' + fmtNum(meta.attempts) + ' attempt(s)</span>' : '') +
+        '</div></div>';
+    }).join('');
+    log.scrollTop = log.scrollHeight;
+  }
+
+  $('clear-chat').addEventListener('click', function () {
+    state.chat = [];
+    renderChat();
+  });
+
+  $('chat-form').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    if (state.busy) return;
+    var promptEl = $('chat-prompt');
+    var prompt = promptEl.value.trim();
+    if (!prompt) return;
+    var model = $('chat-model').value || 'petros-auto';
+    var temperature = Math.max(0, Math.min(2, Number($('chat-temp').value || 0.4)));
+    var maxTokens = Math.max(1, Math.min(8192, Math.round(Number($('chat-max').value || 512))));
+    var history = state.chat
+      .filter(function (entry) { return entry.role === 'user' || entry.role === 'assistant'; })
+      .map(function (entry) { return { role: entry.role, content: entry.content }; });
+    history.push({ role: 'user', content: prompt });
+
+    state.chat.push({ role: 'user', content: prompt });
+    promptEl.value = '';
+    renderChat();
+    var sendBtn = $('chat-send');
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Thinking…';
+    try {
+      var body = await api('/admin/chat', {
+        method: 'POST',
+        body: { model: model, messages: history, temperature: temperature, max_tokens: maxTokens }
+      });
+      var choice = body && body.choices && body.choices[0];
+      var message = (choice && choice.message) || {};
+      var content = String(message.content || message.reasoning_content || '').trim() || '(empty answer)';
+      state.chat.push({ role: 'assistant', content: content, meta: body.petros || {} });
+    } catch (err) {
+      state.chat.push({ role: 'error', content: err.message || 'The request failed.' });
+    } finally {
+      renderChat();
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Send';
+      promptEl.focus();
+      if (state.token) loadAll();
+    }
+  });
+
+  /* ---------------- boot ---------------- */
+  var saved = '';
+  try { saved = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (err) { saved = ''; }
+  if (saved) {
+    signIn(saved);
+  } else {
+    showLogin('');
+  }
+
+  setInterval(function () {
+    if (state.token && document.visibilityState === 'visible' && !state.busy) {
+      loadAll();
+    }
+  }, 20000);
+}());
+</script>
+</body>
+</html>

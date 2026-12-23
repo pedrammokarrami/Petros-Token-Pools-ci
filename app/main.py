@@ -1,11 +1,19 @@
 """Petros Token Pools HTTP API: an OpenAI-compatible AI API provider.
 
 Endpoints:
-  POST /v1/chat/completions   (streaming SSE and non-streaming)
+  POST /v1/chat/completions   (streaming SSE and non-streaming; text + media parts)
   GET  /v1/models
   GET  /health                (public liveness, sanitized)
+  GET  /admin                 (management panel UI)
   GET  /admin/usage           (operator, X-Admin-Token)
   GET  /admin/health          (operator, X-Admin-Token)
+  GET  /admin/keys            (operator: managed API keys)
+  POST /admin/keys            (operator: create a key, shown once)
+  DELETE /admin/keys/{id}     (operator: revoke a key)
+  GET  /admin/quotas          (operator: daily quota limits)
+  PUT  /admin/quotas          (operator: set runtime quota overrides)
+  POST /admin/circuits/reset  (operator: close open circuits)
+  POST /admin/chat            (operator: playground completion)
   GET  /                      (service index)
 """
 
@@ -20,16 +28,19 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 import httpx
 from fastapi import Body, Depends, FastAPI, Header, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
 from .config import Settings, get_settings
-from .pool import PoolError, ProviderPool
+from .keys import KEY_PREFIX, KeyManager
+from .pool import PoolError, ProviderPool, utc_day
+from .providers import PROVIDER_NAMES
 from .store import StateStore
 
 log = logging.getLogger(__name__)
@@ -86,21 +97,26 @@ async def require_api_key(
     request: Request,
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
 ) -> AuthContext:
-    """Standard Bearer API-key authentication for the public /v1 API."""
+    """Standard Bearer API-key authentication for the public /v1 API.
+
+    Accepts the static PETROS_API_KEYS list and the managed keys created from
+    the operator panel (stored hashed in the state store).
+    """
     settings = _settings_of(request)
     keys = settings.api_key_list
+    header = (authorization or "").strip()
     if not keys:
         environment = (settings.environment or "production").strip().lower()
-        if environment in ("development", "dev") and bool(settings.allow_anonymous):
+        if environment in ("development", "dev") and bool(settings.allow_anonymous) and not header:
             return AuthContext(key_id="anonymous", label="anonymous")
-        raise ApiError(
-            401,
-            "api_key_not_configured",
-            "API key authentication is not configured on this server.",
-            error_type="invalid_request_error",
-        )
-    header = (authorization or "").strip()
     if not header:
+        if not keys:
+            raise ApiError(
+                401,
+                "api_key_not_configured",
+                "API key authentication is not configured on this server.",
+                error_type="invalid_request_error",
+            )
         raise ApiError(
             401,
             "invalid_api_key",
@@ -110,11 +126,33 @@ async def require_api_key(
     scheme, _, token = header.partition(" ")
     token = token.strip()
     if scheme.lower() != "bearer" or not token:
+        if not keys:
+            raise ApiError(
+                401,
+                "api_key_not_configured",
+                "API key authentication is not configured on this server.",
+                error_type="invalid_request_error",
+            )
         raise ApiError(401, "invalid_api_key", "Incorrect API key provided.", error_type="invalid_request_error")
-    if not any(hmac.compare_digest(token, key) for key in keys):
-        raise ApiError(401, "invalid_api_key", "Incorrect API key provided.", error_type="invalid_request_error")
-    key_id = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
-    return AuthContext(key_id=key_id, label=key_id)
+    if any(hmac.compare_digest(token, key) for key in keys):
+        key_id = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+        return AuthContext(key_id=key_id, label=key_id)
+    store = getattr(request.app.state, "store", None)
+    if store is not None:
+        record = await KeyManager(settings, store).authenticate(token)
+        if record is not None:
+            return AuthContext(
+                key_id=str(record.get("id") or ""),
+                label=str(record.get("label") or record.get("id") or ""),
+            )
+    if not keys:
+        raise ApiError(
+            401,
+            "api_key_not_configured",
+            "API key authentication is not configured on this server.",
+            error_type="invalid_request_error",
+        )
+    raise ApiError(401, "invalid_api_key", "Incorrect API key provided.", error_type="invalid_request_error")
 
 
 async def require_admin(
@@ -138,49 +176,102 @@ async def require_admin(
         raise ApiError(403, "admin_token_rejected", "Admin token rejected.", error_type="authentication_error")
 
 
-def _content_text(content: Any, index: int) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: List[str] = []
-        for part in content:
-            if isinstance(part, str):
-                parts.append(part)
-            elif isinstance(part, dict):
-                kind = part.get("type")
-                if kind in (None, "text", "input_text"):
-                    value = part.get("text")
-                    if isinstance(value, str):
-                        parts.append(value)
-                else:
-                    raise ApiError(
-                        400,
-                        "invalid_request",
-                        "Only text content parts are supported.",
-                        error_type="invalid_request_error",
-                        param=f"messages[{index}].content",
-                    )
-            else:
-                raise ApiError(
-                    400,
-                    "invalid_request",
-                    "messages content parts must be objects or strings.",
-                    error_type="invalid_request_error",
-                    param=f"messages[{index}].content",
-                )
-        return "\n".join(parts)
-    if content is None:
-        return ""
-    raise ApiError(
+def _bad_content(index: int, message: str) -> ApiError:
+    return ApiError(
         400,
         "invalid_request",
-        "messages content must be a string or an array of text parts.",
+        message,
         error_type="invalid_request_error",
         param=f"messages[{index}].content",
     )
 
 
-def _normalize_messages(raw: Any, settings: Settings) -> List[Dict[str, str]]:
+def _media_part(kind: str, index: int, raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise _bad_content(index, f"The {kind} content part must be an object.")
+    if kind == "image_url":
+        url = str(raw.get("url") or "").strip()
+        if not url or not (
+            url.startswith("http://")
+            or url.startswith("https://")
+            or url.startswith("data:image/")
+        ):
+            raise _bad_content(index, "image_url.url must be an http(s) or data:image URL.")
+        image: Dict[str, Any] = {"url": url}
+        detail = raw.get("detail")
+        if isinstance(detail, str) and detail.strip():
+            image["detail"] = detail.strip()
+        return {"type": "image_url", "image_url": image}
+    if kind == "video_url":
+        url = str(raw.get("url") or "").strip()
+        if not url or not (
+            url.startswith("http://")
+            or url.startswith("https://")
+            or url.startswith("data:video/")
+        ):
+            raise _bad_content(index, "video_url.url must be an http(s) or data:video URL.")
+        return {"type": "video_url", "video_url": {"url": url}}
+    if kind == "input_audio":
+        data = str(raw.get("data") or "").strip()
+        audio_format = str(raw.get("format") or "").strip().lower()
+        if not data or not audio_format:
+            raise _bad_content(index, "input_audio needs base64 'data' and a 'format'.")
+        return {"type": "input_audio", "input_audio": {"data": data, "format": audio_format}}
+    raise _bad_content(index, "Unsupported content part type.")
+
+
+def _content_value(content: Any, index: int) -> Any:
+    """A message content as text, or as OpenAI content parts when media is sent."""
+    if isinstance(content, str):
+        if not content.strip():
+            raise _bad_content(index, f"messages[{index}].content must not be empty.")
+        return content
+    if isinstance(content, list):
+        parts: List[Dict[str, Any]] = []
+        text_parts: List[str] = []
+        has_media = False
+        for part in content:
+            if isinstance(part, str):
+                if part.strip():
+                    text_parts.append(part)
+                    parts.append({"type": "text", "text": part})
+                continue
+            if not isinstance(part, dict):
+                raise _bad_content(index, "messages content parts must be objects or strings.")
+            kind = part.get("type")
+            if kind in (None, "text", "input_text"):
+                value = part.get("text")
+                if isinstance(value, str) and value.strip():
+                    text_parts.append(value)
+                    parts.append({"type": "text", "text": value})
+            elif kind in ("image_url", "video_url", "input_audio"):
+                parts.append(_media_part(kind, index, part.get(kind)))
+                has_media = True
+            else:
+                raise _bad_content(index, "Unsupported content part type.")
+        if not parts:
+            raise _bad_content(index, f"messages[{index}].content must not be empty.")
+        if not has_media:
+            return "\n".join(text_parts)
+        return parts
+    if content is None:
+        raise _bad_content(index, f"messages[{index}].content must not be empty.")
+    raise _bad_content(index, "messages content must be a string or an array of content parts.")
+
+
+def _content_chars(content: Any) -> int:
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(
+            len(str(part.get("text") or ""))
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    return 0
+
+
+def _normalize_messages(raw: Any, settings: Settings) -> List[Dict[str, Any]]:
     if not isinstance(raw, list) or not raw:
         raise ApiError(
             400,
@@ -197,7 +288,7 @@ def _normalize_messages(raw: Any, settings: Settings) -> List[Dict[str, str]]:
             error_type="invalid_request_error",
             param="messages",
         )
-    messages: List[Dict[str, str]] = []
+    messages: List[Dict[str, Any]] = []
     total_chars = 0
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
@@ -219,17 +310,9 @@ def _normalize_messages(raw: Any, settings: Settings) -> List[Dict[str, str]]:
             )
         if role == "developer":
             role = "system"
-        text = _content_text(item.get("content"), index)
-        if not text.strip():
-            raise ApiError(
-                400,
-                "invalid_request",
-                f"messages[{index}].content must not be empty.",
-                error_type="invalid_request_error",
-                param=f"messages[{index}].content",
-            )
-        total_chars += len(text)
-        messages.append({"role": role, "content": text})
+        content = _content_value(item.get("content"), index)
+        total_chars += _content_chars(content)
+        messages.append({"role": role, "content": content})
     if total_chars > max(1, int(settings.max_input_chars)):
         raise ApiError(
             413,
@@ -620,6 +703,165 @@ def create_app() -> FastAPI:
         snapshot = await pool.admin_health()
         snapshot["redis"] = "ok" if store.redis_ok else "unavailable"
         return snapshot
+
+    # -- management panel (static shell + operator endpoints) --------------
+    admin_html_path = Path(__file__).with_name("admin.html")
+
+    @app.get("/admin", include_in_schema=False)
+    @app.get("/admin/", include_in_schema=False)
+    async def admin_page() -> HTMLResponse:
+        try:
+            html = admin_html_path.read_text(encoding="utf-8")
+        except OSError:
+            html = (
+                "<!doctype html><meta charset='utf-8'><title>Petros Token Pools</title>"
+                "<body style='font-family:system-ui;background:#080c16;color:#e6edf7;padding:40px'>"
+                "<h1>Petros Token Pools</h1><p>The admin panel file is missing.</p></body>"
+            )
+        return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+
+    @app.get("/admin/keys")
+    async def admin_list_keys(request: Request, _admin: None = Depends(require_admin)) -> Dict[str, Any]:
+        settings = _settings_of(request)
+        store: StateStore = request.app.state.store
+        return {
+            "ok": True,
+            "keys": await KeyManager(settings, store).list(),
+            "env_key_count": len(settings.api_key_list),
+            "prefix": KEY_PREFIX,
+        }
+
+    @app.post("/admin/keys")
+    async def admin_create_key(
+        request: Request,
+        payload: Dict[str, Any] = Body(default={}),
+        _admin: None = Depends(require_admin),
+    ) -> JSONResponse:
+        settings = _settings_of(request)
+        store: StateStore = request.app.state.store
+        label = payload.get("label") if isinstance(payload, dict) else ""
+        record, token = await KeyManager(settings, store).create(str(label or ""))
+        return JSONResponse(status_code=201, content={"ok": True, "key": token, "record": record})
+
+    @app.delete("/admin/keys/{key_id}")
+    async def admin_revoke_key(
+        key_id: str, request: Request, _admin: None = Depends(require_admin)
+    ) -> Dict[str, Any]:
+        settings = _settings_of(request)
+        store: StateStore = request.app.state.store
+        revoked = await KeyManager(settings, store).revoke(key_id)
+        if not revoked:
+            raise ApiError(
+                404,
+                "key_not_found",
+                "That API key does not exist.",
+                error_type="invalid_request_error",
+            )
+        return {"ok": True, "revoked": key_id}
+
+    @app.get("/admin/quotas")
+    async def admin_list_quotas(
+        request: Request, _admin: None = Depends(require_admin)
+    ) -> Dict[str, Any]:
+        pool: ProviderPool = request.app.state.pool
+        return {"ok": True, "day": utc_day(), "quotas": await pool.quota.limits_view()}
+
+    @app.put("/admin/quotas")
+    async def admin_set_quotas(
+        request: Request,
+        payload: Dict[str, Any] = Body(default={}),
+        _admin: None = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        pool: ProviderPool = request.app.state.pool
+        body = payload if isinstance(payload, dict) else {}
+        updates_raw = body.get("updates") if isinstance(body.get("updates"), dict) else body
+        updates: Dict[str, Dict[str, Optional[int]]] = {}
+        for name, limits in updates_raw.items():
+            provider = str(name).strip().lower()
+            if not provider or not isinstance(limits, dict):
+                raise ApiError(
+                    400,
+                    "invalid_request",
+                    "Send limits per provider as an object, for example {\"pollinations\": {\"requests\": 50}}.",
+                    error_type="invalid_request_error",
+                    param="quotas",
+                )
+            if provider not in PROVIDER_NAMES:
+                raise ApiError(
+                    400,
+                    "invalid_request",
+                    f"Unknown provider '{provider}'.",
+                    error_type="invalid_request_error",
+                    param=provider,
+                )
+            entry: Dict[str, Optional[int]] = {}
+            for kind in ("requests", "tokens"):
+                if kind not in limits:
+                    continue
+                value = limits[kind]
+                if value is None:
+                    entry[kind] = None
+                    continue
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ApiError(
+                        400,
+                        "invalid_request",
+                        f"{provider}.{kind} must be a non-negative integer or null.",
+                        error_type="invalid_request_error",
+                        param=f"{provider}.{kind}",
+                    )
+                entry[kind] = int(value)
+            if entry:
+                updates[provider] = entry
+        await pool.quota.set_limits(updates)
+        return {"ok": True, "day": utc_day(), "quotas": await pool.quota.limits_view()}
+
+    @app.post("/admin/circuits/reset")
+    async def admin_reset_circuits(
+        request: Request,
+        payload: Dict[str, Any] = Body(default={}),
+        _admin: None = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        pool: ProviderPool = request.app.state.pool
+        raw_provider = payload.get("provider") if isinstance(payload, dict) else None
+        provider: Optional[str] = None
+        if raw_provider not in (None, ""):
+            provider = str(raw_provider).strip().lower()
+            if provider not in PROVIDER_NAMES:
+                raise ApiError(
+                    400,
+                    "invalid_request",
+                    f"Unknown provider '{provider}'.",
+                    error_type="invalid_request_error",
+                    param="provider",
+                )
+        return {"ok": True, "reset": await pool.health.reset(provider)}
+
+    @app.post("/admin/chat")
+    async def admin_chat(
+        request: Request,
+        payload: Dict[str, Any] = Body(default={}),
+        _admin: None = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        settings = _settings_of(request)
+        pool: ProviderPool = request.app.state.pool
+        parsed = parse_chat_request(settings, payload)
+        if parsed["stream"]:
+            raise ApiError(
+                400,
+                "invalid_request",
+                "The operator playground answers without streaming.",
+                error_type="invalid_request_error",
+                param="stream",
+            )
+        return await pool.complete_chat(
+            requested_model=parsed["model"],
+            messages=parsed["messages"],
+            temperature=parsed["temperature"],
+            max_tokens=parsed["max_tokens"],
+            request_id="req_" + uuid.uuid4().hex,
+            api_key_id="admin",
+        )
 
     return app
 

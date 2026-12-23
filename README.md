@@ -21,9 +21,19 @@ needs only this API.
 ## Features
 
 - **OpenAI-compatible API**: `POST /v1/chat/completions` (streaming SSE and
-  non-streaming), `GET /v1/models`, system/user/assistant messages, model
-  selection, `temperature`, `max_tokens`, exact usage metadata, standard HTTP
-  status codes and OpenAI-shaped error bodies.
+  non-streaming), `GET /v1/models`, system/user/assistant messages, text and
+  media content parts (`image_url`, `video_url`, `input_audio` passed through
+  to OpenAI-compatible providers), model selection, `temperature`, `max_tokens`,
+  exact usage metadata, standard HTTP status codes and OpenAI-shaped error
+  bodies.
+- **Management panel**: open `/admin` in a browser and sign in with
+  `PETROS_ADMIN_TOKEN`. It shows the live dashboard (requests, errors, tokens,
+  cost, provider mix and readiness), every provider's circuits, models and
+  daily quota bars, the usage ledger (per provider, per model, recent
+  requests), a test playground and operator controls: create/revoke API keys
+  for each site (stored hashed, shown once), edit daily request/token quotas at
+  runtime, close open circuits. All panel data goes through the same
+  `X-Admin-Token` endpoints; the page itself holds no data or secret.
 - **Provider pool** (`app/providers.py`, `app/pool.py`): DeepSeek, NVIDIA,
   Google Gemini and OpenRouter plus keyless free sites (Pollinations classic,
   DuckDuckGo AI Chat, AIFreeForever), the keyed Pollinations gateway and an
@@ -133,11 +143,16 @@ operator endpoint `GET /admin/health`.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| POST | `/v1/chat/completions` | Bearer API key | Chat completion (non-streaming and `stream: true` SSE) |
+| POST | `/v1/chat/completions` | Bearer API key | Chat completion (non-streaming and `stream: true` SSE; text + media parts) |
 | GET | `/v1/models` | Bearer API key | OpenAI-style model list |
 | GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
+| GET | `/admin` | public shell (token in page) | Management panel UI |
 | GET | `/admin/usage` | `X-Admin-Token` | Exact usage, cost and recent requests (operator) |
-| GET | `/admin/health` | `X-Admin-Token` | Providers, keys configured, per-model circuits (operator) |
+| GET | `/admin/health` | `X-Admin-Token` | Providers, keys configured, circuits, daily quotas (operator) |
+| GET | `/admin/keys` · POST `/admin/keys` · DELETE `/admin/keys/{id}` | `X-Admin-Token` | Managed site API keys (create/revoke; shown once) |
+| GET | `/admin/quotas` · PUT `/admin/quotas` | `X-Admin-Token` | Runtime daily request/token quota overrides |
+| POST | `/admin/circuits/reset` | `X-Admin-Token` | Close open circuits (one provider or all) |
+| POST | `/admin/chat` | `X-Admin-Token` | Test playground completion through the pool |
 | GET | `/` | public | Service index |
 
 Full request/response shapes, parameters and error codes: [`docs/API.md`](./docs/API.md).

@@ -17,7 +17,7 @@ supported.
 | Field | Type | Required | Rules |
 |---|---|---|---|
 | `model` | string | no | `petros-auto` (default) routes across configured providers with failover; a concrete model id from `/v1/models` uses exactly that model. Unknown model → `404 model_not_found` |
-| `messages` | array | yes | 1–100 entries with `role` in `system`, `developer`, `user`, `assistant` and non-empty text `content` (a string or an array of `{"type":"text","text":...}` parts). Only text content is supported |
+| `messages` | array | yes | 1–100 entries with `role` in `system`, `developer`, `user`, `assistant` and content as a non-empty string or an array of content parts: `{"type":"text","text":...}` (or `input_text`), `{"type":"image_url","image_url":{"url":...}}` (http(s) or `data:image/...`), `{"type":"video_url","video_url":{"url":...}}` (http(s) or `data:video/...`), `{"type":"input_audio","input_audio":{"data":<base64>,"format":"wav"|"mp3"|...}}`. OpenAI-compatible providers receive the parts as sent; text-only sites (DuckDuckGo) get the text and AIFreeForever also gets the first data-URL image as its `file`. Media parts do not count toward `PETROS_MAX_INPUT_CHARS` (the request body limit `PETROS_MAX_REQUEST_BYTES` is 12 MiB by default) |
 | `temperature` | number | no | 0–2 |
 | `max_tokens` | integer | no | 1–`PETROS_MAX_TOKENS_CAP` (8192). Default `PETROS_DEFAULT_MAX_TOKENS` (1024) |
 | `stream` | boolean | no | `true` returns `text/event-stream` SSE (default `false`) |
@@ -157,6 +157,23 @@ Both fail closed with `401 admin_token_not_configured` when
 `PETROS_ADMIN_TOKEN` is empty; missing header → `401 admin_token_required`,
 wrong token → `403 admin_token_rejected`.
 
+The management panel is served at `GET /admin` (a static page that asks for
+the admin token and sends it as `X-Admin-Token`; the page itself carries no
+data or secret). Every operator endpoint below is also usable directly with
+the same header:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/admin/usage` | Exact usage, cost, per-provider/model counters and recent requests |
+| GET | `/admin/health` | Providers, key source, circuits, models and daily quota counters |
+| GET | `/admin/keys` | Managed keys (label, prefix, created, last used, status) plus the environment key count |
+| POST | `/admin/keys` | `{"label": "Aigameria site"}` → `201 {key, record}`; the raw `pk_live_…` key is returned once and stored only as a SHA-256 hash |
+| DELETE | `/admin/keys/{id}` | Revoke a managed key (it is refused with `401 invalid_api_key` afterwards); unknown id → `404 key_not_found` |
+| GET | `/admin/quotas` | Effective daily limits per provider and whether each is a runtime override or the environment default |
+| PUT | `/admin/quotas` | `{"updates": {"pollinations": {"requests": 50, "tokens": 100000}}}`; `0` = unlimited, `null` removes the override (back to `PETROS_PROVIDER_DAILY_*`); unknown provider or negative value → `400` |
+| POST | `/admin/circuits/reset` | `{}` resets every circuit, `{"provider": "deepseek"}` resets one provider |
+| POST | `/admin/chat` | Test playground: same body as `/v1/chat/completions` (non-streaming), runs through the pool and is recorded with `api_key_id: "admin"` |
+
 ### `GET /admin/usage`
 
 ```json
@@ -219,6 +236,7 @@ Every error response has this shape:
 | 401 | `api_key_not_configured` | `invalid_request_error` | No `PETROS_API_KEYS` configured (fail-closed) |
 | 404 | `model_not_found` | `invalid_request_error` | Unknown `model` |
 | 404 | `not_found` | `invalid_request_error` | Unknown route |
+| 404 | `key_not_found` | `invalid_request_error` | Revoking a managed API key that does not exist |
 | 409 | `idempotency_conflict` | `invalid_request_error` | Same `Idempotency-Key`, different request |
 | 413 | `request_too_large` | `invalid_request_error` | Body over `PETROS_MAX_REQUEST_BYTES` or conversation over `PETROS_MAX_INPUT_CHARS` |
 | 429 | `rate_limit_exceeded` | `rate_limit_error` | Per-key rate limit or the upstream is rate limiting (`Retry-After` set, from the upstream when it sent one) |

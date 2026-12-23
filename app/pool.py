@@ -53,6 +53,7 @@ USAGE_KEY = "usage"
 RECENT_KEPT = 50
 COUNTER_KEYS = ("requests", "errors") + USAGE_FIELDS + ("cost_usd",)
 QUOTA_TTL_S = 2 * 24 * 3600
+QUOTA_LIMITS_KEY = "quota_limits"
 
 
 def utc_day(now: Optional[float] = None) -> str:
@@ -73,6 +74,8 @@ class DailyQuota:
     A provider whose counter reached its configured limit is skipped during
     planning and the next provider answers; the counters expire after two days
     so an old day never leaks into a new one. A limit of 0 means unlimited.
+    Limits start from the environment and the operator panel may override them
+    at runtime (persisted in the state store).
     """
 
     def __init__(self, settings: Settings, store: StateStore) -> None:
@@ -80,12 +83,75 @@ class DailyQuota:
         self.store = store
         self.request_limits = dict(settings.daily_request_limits)
         self.token_limits = dict(settings.daily_token_limits)
+        self._overrides: Optional[Dict[str, Dict[str, int]]] = None
+        self._overrides_at = 0.0
 
-    def limits(self, provider: str) -> Tuple[int, int]:
-        return (
-            _int(self.request_limits.get(provider)),
-            _int(self.token_limits.get(provider)),
+    def _empty_overrides(self) -> Dict[str, Dict[str, int]]:
+        return {"requests": {}, "tokens": {}}
+
+    async def _load_overrides(self, force: bool = False) -> Dict[str, Dict[str, int]]:
+        now = time.time()
+        if not force and self._overrides is not None and now - self._overrides_at < 5.0:
+            return self._overrides
+        stored = await self.store.get_json(self.store.key(QUOTA_LIMITS_KEY))
+        clean = self._empty_overrides()
+        if isinstance(stored, dict):
+            for kind in ("requests", "tokens"):
+                raw = stored.get(kind)
+                if not isinstance(raw, dict):
+                    continue
+                for name, value in raw.items():
+                    if name in PROVIDER_NAMES:
+                        clean[kind][str(name)] = _int(value)
+        self._overrides = clean
+        self._overrides_at = now
+        return clean
+
+    async def limits(self, provider: str) -> Tuple[int, int]:
+        overrides = await self._load_overrides()
+        request_limit = overrides["requests"].get(
+            provider, _int(self.request_limits.get(provider))
         )
+        token_limit = overrides["tokens"].get(
+            provider, _int(self.token_limits.get(provider))
+        )
+        return request_limit, token_limit
+
+    async def set_limits(self, updates: Dict[str, Dict[str, Optional[int]]]) -> None:
+        overrides = await self._load_overrides(force=True)
+        for provider, limits in updates.items():
+            if provider not in PROVIDER_NAMES:
+                continue
+            for kind in ("requests", "tokens"):
+                if kind not in limits:
+                    continue
+                value = limits[kind]
+                if value is None:
+                    overrides[kind].pop(provider, None)
+                else:
+                    overrides[kind][provider] = max(0, _int(value))
+        await self.store.set_json(self.store.key(QUOTA_LIMITS_KEY), overrides)
+        self._overrides = overrides
+        self._overrides_at = time.time()
+
+    async def limits_view(self) -> List[Dict[str, Any]]:
+        overrides = await self._load_overrides()
+        rows: List[Dict[str, Any]] = []
+        for provider in PROVIDER_NAMES:
+            env_requests = _int(self.request_limits.get(provider))
+            env_tokens = _int(self.token_limits.get(provider))
+            rows.append(
+                {
+                    "provider": provider,
+                    "requests": overrides["requests"].get(provider, env_requests),
+                    "tokens": overrides["tokens"].get(provider, env_tokens),
+                    "requests_override": provider in overrides["requests"],
+                    "tokens_override": provider in overrides["tokens"],
+                    "requests_env": env_requests,
+                    "tokens_env": env_tokens,
+                }
+            )
+        return rows
 
     def _keys(self, provider: str, day: Optional[str] = None) -> Tuple[str, str]:
         today = day or utc_day()
@@ -99,7 +165,7 @@ class DailyQuota:
         return requests, tokens
 
     async def exhausted_reason(self, provider: str) -> str:
-        request_limit, token_limit = self.limits(provider)
+        request_limit, token_limit = await self.limits(provider)
         if request_limit <= 0 and token_limit <= 0:
             return ""
         requests, tokens = await self.used(provider)
@@ -119,7 +185,7 @@ class DailyQuota:
             await self.store.incr(token_key, QUOTA_TTL_S, tokens)
 
     async def status(self, provider: str) -> Dict[str, Any]:
-        request_limit, token_limit = self.limits(provider)
+        request_limit, token_limit = await self.limits(provider)
         day = utc_day()
         requests, tokens = await self.used(provider, day)
         return {
@@ -388,6 +454,23 @@ class HealthTracker:
                 bucket["last_error_at"] = now_iso()
                 bucket["circuit_open_until"] = now + cooldown
             await self.save(state)
+
+    async def reset(self, provider: Optional[str] = None) -> List[str]:
+        """Close the open circuits of one provider (or every provider)."""
+        async with self._lock:
+            state = await self.load()
+            targets = [provider] if provider else list(PROVIDER_NAMES)
+            for name in targets:
+                if name not in PROVIDER_NAMES:
+                    continue
+                bucket = self._bucket(state, name)
+                bucket["circuit_open_until"] = 0.0
+                bucket["last_error_class"] = ""
+                bucket["last_error_at"] = ""
+                for model in list((bucket.get("models") or {}).keys()):
+                    bucket["models"][model] = self.default_entry()
+            await self.save(state)
+            return [name for name in targets if name in PROVIDER_NAMES]
 
 
 class UsageLedger:

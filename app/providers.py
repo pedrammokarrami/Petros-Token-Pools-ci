@@ -391,6 +391,42 @@ def flatten_messages(messages: List[Dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
+def text_only_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Messages with string content, for sites that cannot read content parts."""
+    cleaned: List[Dict[str, str]] = []
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        content = message_text(message.get("content")).strip()
+        if not content:
+            continue
+        cleaned.append(
+            {"role": str(message.get("role") or "user"), "content": content}
+        )
+    return cleaned
+
+
+def first_image_file(messages: List[Dict[str, Any]]) -> Optional[Dict[str, str]]:
+    """The first data-URL image in an OpenAI content array as AIFreeForever's file."""
+    for message in messages or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "image_url":
+                continue
+            raw = part.get("image_url")
+            url = str((raw.get("url") if isinstance(raw, dict) else raw) or "")
+            if url.startswith("data:image/") and ";base64," in url[:64]:
+                header, data = url.split(";base64,", 1)
+                return {
+                    "data": data,
+                    "type": header[len("data:") :] or "image/jpeg",
+                    "name": "image.jpg",
+                }
+    return None
+
+
 def configured_model_specs(
     provider: str,
     models: List[str],
@@ -1087,9 +1123,12 @@ class DuckDuckGoProvider(OpenAICompatibleProvider):
                     error="missing x-vqd-4 token",
                     error_class="generation_failed",
                 )
+            messages_for_site = text_only_messages(messages) or [
+                {"role": "user", "content": flatten_messages(messages) or "Describe the attached media."}
+            ]
             response = await self.client.post(
                 f"{base_url}/duckchat/v1/chat",
-                json={"model": model, "messages": messages, "canFetchMetadata": False},
+                json={"model": model, "messages": messages_for_site, "canFetchMetadata": False},
                 headers={
                     "User-Agent": user_agent,
                     "Accept": "text/event-stream",
@@ -1312,6 +1351,9 @@ class AIFreeForeverProvider(OpenAICompatibleProvider):
             "timeZone": "UTC",
             "model": model or self.settings.aifree_model or "gpt-6-3-astra",
         }
+        image_file = first_image_file(messages)
+        if image_file:
+            payload["file"] = image_file
         headers = {
             "User-Agent": random.choice(USER_AGENTS),
             "Accept": "text/event-stream",
