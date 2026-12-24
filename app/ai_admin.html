@@ -270,6 +270,14 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+  function cleanToken(value) {
+    // Pasted tokens can carry invisible RTL/LTR marks or a stray space, which
+    // make fetch reject an X-Admin-Token header; keep only the token itself.
+    return String(value == null ? '' : value)
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '')
+      .replace(/[\s\u00A0]+/g, '')
+      .replace(/^['"`]+|['"`]+$/g, '');
+  }
   function fmtAgo(iso) {
     if (!iso) return 'never';
     var d = new Date(iso);
@@ -297,7 +305,7 @@
   async function api(path, options) {
     options = options || {};
     var headers = { 'Accept': 'application/json' };
-    if (state.token) headers['X-Admin-Token'] = state.token;
+    if (state.token) headers['X-Admin-Token'] = cleanToken(state.token);
     var init = { method: options.method || 'GET', headers: headers };
     if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -330,6 +338,11 @@
     $('app-view').hidden = false;
   }
   async function signIn(token) {
+    token = cleanToken(token);
+    if (!token) {
+      showLogin('Enter the admin token.');
+      return false;
+    }
     state.token = token;
     try {
       await api('/provider-keys');
@@ -345,7 +358,7 @@
   }
   $('login-form').addEventListener('submit', function (event) {
     event.preventDefault();
-    var token = $('admin-token').value.trim();
+    var token = cleanToken($('admin-token').value);
     if (token) signIn(token);
   });
   $('logout-btn').addEventListener('click', function () {
@@ -449,7 +462,7 @@
     var provider = form.getAttribute('data-add');
     var labelEl = form.querySelector('input[name="label"]');
     var keyEl = form.querySelector('input[name="key"]');
-    var secret = keyEl ? keyEl.value.trim() : '';
+    var secret = cleanToken(keyEl ? keyEl.value : '');
     if (!secret) return;
     var button = form.querySelector('button[type="submit"]');
     if (button) { button.disabled = true; button.textContent = 'Adding…'; }
@@ -505,7 +518,7 @@
   });
 
   var saved = '';
-  try { saved = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (err) { saved = ''; }
+  try { saved = cleanToken(sessionStorage.getItem(TOKEN_KEY) || ''); } catch (err) { saved = ''; }
   if (saved) signIn(saved); else showLogin('');
   setInterval(function () {
     if (state.token && document.visibilityState === 'visible' && !state.busy) load();
