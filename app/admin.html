@@ -588,11 +588,11 @@
   }
 
   function cleanToken(value) {
-    // Pasted tokens can carry invisible RTL/LTR marks or a stray space, which
-    // make fetch reject an X-Admin-Token header; keep only the token itself.
+    // Tokens are printable ASCII; pasted ones can carry invisible RTL/LTR
+    // marks, spaces or wrapping quotes, which make fetch reject an
+    // X-Admin-Token header. Keep only printable ASCII, then drop outer quotes.
     return String(value == null ? '' : value)
-      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '')
-      .replace(/[\s\u00A0]+/g, '')
+      .replace(/[^\x21-\x7E]+/g, '')
       .replace(/^['"`]+|['"`]+$/g, '');
   }
 
