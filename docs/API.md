@@ -1,11 +1,23 @@
 # Petros Token Pools — API reference
 
-Base URL: `https://api.example.com` (or your own server). All `/v1` routes use
-standard Bearer API-key authentication:
+Base URL: `https://api.example.com/v1` (on the Aigameria server it is
+`https://aigameria.com/v1`, also reachable as `https://aigameria.com/ai-api/v1`).
+All `/v1` routes use standard Bearer API-key authentication:
 
 ```
 Authorization: Bearer <your Petros API key>
 ```
+
+Public discovery routes (no key): `GET /v1` (service index), `GET /v1/docs`
+(interactive OpenAPI page) and `GET /v1/openapi.json` (OpenAPI schema limited
+to `/v1`). Create or revoke customer keys in the operator panel at `/admin`
+(API keys section) or with `POST /admin/keys`.
+
+The `/v1` API answers browser calls (CORS): by default every origin is allowed
+without cookies (`PETROS_CORS_ORIGINS=*`); set a comma-separated origin list to
+restrict it. Allowed methods are `GET`, `POST`, `OPTIONS` and the preflight
+permits the `Authorization`, `Content-Type`, `Idempotency-Key` and
+`X-Request-Id` headers.
 
 ## `POST /v1/chat/completions`
 

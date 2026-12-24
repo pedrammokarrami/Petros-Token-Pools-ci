@@ -38,6 +38,8 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -497,6 +499,23 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if boot_settings.docs_enabled else None,
     )
 
+    cors_origins = [item.strip() for item in (boot_settings.cors_origins or "*").split(",") if item.strip()] or ["*"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
+        expose_headers=[
+            "x-request-id",
+            "Retry-After",
+            "Idempotency-Replayed",
+            "x-ratelimit-limit-requests",
+            "x-ratelimit-remaining-requests",
+        ],
+        max_age=600,
+    )
+
     # -- error handlers (OpenAI-compatible error bodies) ------------------
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
@@ -552,9 +571,46 @@ def create_app() -> FastAPI:
             "service": settings.service_name,
             "version": __version__,
             "api_base": "/v1",
-            "docs": "/docs" if settings.docs_enabled else None,
+            "docs": "/v1/docs" if settings.docs_enabled else None,
             "health": "/health",
         }
+
+    @app.get("/v1")
+    async def v1_index(request: Request) -> Dict[str, Any]:
+        settings = _settings_of(request)
+        return {
+            "object": "petros.api",
+            "service": settings.service_name,
+            "version": __version__,
+            "api_base": "/v1",
+            "auth": "Authorization: Bearer <api key>",
+            "endpoints": {
+                "chat_completions": "POST /v1/chat/completions",
+                "models": "GET /v1/models",
+                "docs": "/v1/docs" if settings.docs_enabled else None,
+                "openapi": "/v1/openapi.json" if settings.docs_enabled else None,
+            },
+        }
+
+    if boot_settings.docs_enabled:
+
+        @app.get("/v1/openapi.json", include_in_schema=False)
+        async def v1_openapi() -> Dict[str, Any]:
+            schema = app.openapi()
+            public = dict(schema)
+            public["paths"] = {
+                path: ops
+                for path, ops in (schema.get("paths") or {}).items()
+                if path == "/v1" or (path.startswith("/v1/") and path != "/v1/openapi.json")
+            }
+            return public
+
+        @app.get("/v1/docs", include_in_schema=False)
+        async def v1_docs() -> HTMLResponse:
+            return get_swagger_ui_html(
+                openapi_url="/v1/openapi.json",
+                title="Petros Token Pools — API",
+            )
 
     @app.get("/health")
     async def health(request: Request) -> Dict[str, Any]:

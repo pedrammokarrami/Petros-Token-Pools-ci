@@ -46,6 +46,7 @@ class ApiFactory:
             "PETROS_ENVIRONMENT": "production",
             "PETROS_API_KEYS": API_KEY,
             "PETROS_ALLOW_ANONYMOUS": "false",
+            "PETROS_CORS_ORIGINS": "*",
             "PETROS_ADMIN_TOKEN": ADMIN_TOKEN,
             "PETROS_NVIDIA_API_KEY": NVIDIA_KEY,
             "PETROS_DEEPSEEK_API_KEY": DEEPSEEK_KEY,

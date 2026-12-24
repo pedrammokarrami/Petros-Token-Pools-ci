@@ -34,20 +34,28 @@ Provider keys can also be added later from `https://<your-host>/ai-admin`
 the `.env` key stays as the fallback. Generate random values with
 `openssl rand -hex 24`. Never commit `.env`.
 
-### Exposing `/ai-admin` on the Aigameria site server
+### Exposing the public API and panels on the Aigameria site server
 
 On the server that serves `aigameria.com` port 8080 is already the coach, so
 publish Petros on `127.0.0.1:8097` (`PETROS_PUBLISH_PORT=8097`) and add the
 locations from [`deploy/nginx/aigameria-ai-admin.conf`](../deploy/nginx/aigameria-ai-admin.conf)
-to the `aigameria.com` vhost (the `deploy-hub.yml` workflow writes the same
-`/ai-admin` locations into `/etc/nginx/snippets/aigameria-ai.conf`). Then
+(`/ai-admin`) and [`deploy/nginx/aigameria-ai-api.conf`](../deploy/nginx/aigameria-ai-api.conf)
+(`/v1`, `/ai-api`, `/admin`) to the `aigameria.com` vhost (the `deploy-hub.yml`
+workflow writes the same `/ai-admin` locations into
+`/etc/nginx/snippets/aigameria-ai.conf`). Then:
 
 ```
-https://aigameria.com/ai-admin
+https://aigameria.com/v1              public OpenAI-compatible API base
+https://aigameria.com/v1/docs         API documentation
+https://aigameria.com/admin           operator panel: create/revoke customer API keys, usage, playground
+https://aigameria.com/ai-admin        provider API key manager (automatic rotation)
 ```
 
-is the dedicated AI API key page: sign in with `PETROS_ADMIN_TOKEN`, add or
-remove provider keys, see which key is active and reactivate a resting one.
+The `/v1/` snippet turns `proxy_buffering off` and sets a 300 s read timeout
+and a 12 MiB body limit so streaming answers and base64 media requests work.
+Customer API keys are created in the panel's API keys section (`POST /admin/keys`)
+and are sent as `Authorization: Bearer pk_live_…`; provider keys stay in the
+panel at `/ai-admin` and never leave the server.
 
 ## 3. Start with Docker Compose
 

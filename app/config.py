@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     # only environment=development AND allow_anonymous=true opens without one.
     api_keys: str = ""
     allow_anonymous: bool = False
+    # Browser CORS for the public /v1 API: "*" allows every origin (auth is the
+    # Bearer key, no cookies), or a comma separated origin list.
+    cors_origins: str = "*"
     # Gates the operator-only /admin/* endpoints. Empty = fail closed (401).
     admin_token: str = ""
 

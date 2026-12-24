@@ -152,6 +152,8 @@ operator endpoint `GET /admin/health`.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
+| GET | `/v1` | public | Service index (API base, docs and endpoint links) |
+| GET | `/v1/docs` · `/v1/openapi.json` | public | Interactive OpenAPI documentation and schema (only `/v1` routes) |
 | POST | `/v1/chat/completions` | Bearer API key | Chat completion (non-streaming and `stream: true` SSE; text + media parts) |
 | GET | `/v1/models` | Bearer API key | OpenAI-style model list |
 | GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
@@ -176,6 +178,7 @@ All settings are environment variables (`PETROS_*`); see
 | Variable | Meaning |
 |---|---|
 | `PETROS_API_KEYS` | Comma-separated customer API keys. Empty = 401 fail-closed in production (development + `PETROS_ALLOW_ANONYMOUS=true` is the only exception) |
+| `PETROS_CORS_ORIGINS` | Browser CORS for the public `/v1` API: `*` (default) or a comma-separated origin list |
 | `PETROS_ADMIN_TOKEN` | Operator token for `/admin/*`; empty = fail-closed |
 | `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | Provider keys (server-side only). Empty disables that provider; environment fallbacks `GEMINI_API_KEY` / `OPENROUTER_API_KEY` are also read. More keys for the same provider can be added in `/ai-admin` |
 | `PETROS_SECRET_KEY` | Optional encryption secret for provider keys added in `/ai-admin` (empty derives it from `PETROS_ADMIN_TOKEN`; keep it stable) |
