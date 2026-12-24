@@ -82,7 +82,7 @@ visible per provider under `daily_quota` in `GET /admin/health`.
 |---|---|---|---|
 | `deepseek` | `PETROS_DEEPSEEK_API_KEY` | `PETROS_DEEPSEEK_MODEL` (default `deepseek-flash`) | OpenAI-compatible |
 | `nvidia` | `PETROS_NVIDIA_API_KEY` | 7 verified models | OpenAI-compatible |
-| `gemini` | `PETROS_GEMINI_API_KEY` / `GEMINI_API_KEY` | `PETROS_GEMINI_MODELS` (`gemini-2.5-flash`, `gemini-3-flash-preview`, `gemini-flash-latest`) | OpenAI-compatible (`/v1beta/openai`) |
+| `gemini` | `PETROS_GEMINI_API_KEY` / `GEMINI_API_KEY` | `PETROS_GEMINI_MODELS` (`gemini-3.5-flash-lite`) | OpenAI-compatible (`/v1beta/openai`) |
 | `openrouter` | `PETROS_OPENROUTER_API_KEY` / `OPENROUTER_API_KEY` | `PETROS_OPENROUTER_MODEL` (default `openrouter/free`) | OpenAI-compatible |
 | `pollinations` | none (`PETROS_POLLINATIONS_TOKEN` optional) | `PETROS_POLLINATIONS_MODEL` (default `openai-fast`) | OpenAI-compatible classic `/openai`; sends `private` and `referrer` |
 | `pollinations_gateway` | `PETROS_POLLINATIONS_TOKEN` | `PETROS_POLLINATIONS_GATEWAY_MODEL` (default `openai/gpt-6.3-astra`) | OpenAI-compatible `/chat/completions` |
@@ -136,9 +136,9 @@ estimated).
   configured`; the live acceptance job runs real DeepSeek calls when
   `DEEPSEEK_API_KEY` is set.
 - **Google Gemini** (`gemini`, `https://generativelanguage.googleapis.com/v1beta/openai`):
-  the configured model list (`gemini-2.5-flash`, `gemini-3-flash-preview`,
-  `gemini-flash-latest` by default) over Gemini's OpenAI-compatible endpoint,
-  `registry_note: configured`.
+  the configured model list (`gemini-3.5-flash-lite` by default — older
+  `gemini-2.5-flash` is retired upstream) over Gemini's OpenAI-compatible
+  endpoint, `registry_note: configured`.
 - **OpenRouter** (`openrouter`, `https://openrouter.ai/api/v1`): the configured
   model (default `openrouter/free`), `registry_note: configured`.
 - **Pollinations classic** (`pollinations`, `https://text.pollinations.ai`):

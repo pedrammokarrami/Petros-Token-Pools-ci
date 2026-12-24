@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     deepseek_send_stream_options: bool = True
     gemini_api_key: str = ""
     gemini_base: str = "https://generativelanguage.googleapis.com/v1beta/openai"
-    gemini_models: str = "gemini-2.5-flash,gemini-3-flash-preview,gemini-flash-latest"
+    gemini_models: str = "gemini-3.5-flash-lite"
     gemini_timeout: float = 90.0
     openrouter_api_key: str = ""
     openrouter_base: str = "https://openrouter.ai/api/v1"
