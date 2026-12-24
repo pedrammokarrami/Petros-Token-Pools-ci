@@ -18,8 +18,8 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
-      - name: Offline API, streaming, free-site, panel and security tests (real HTTP to a local stub upstream)
-        run: pytest -q -s tests/test_api.py tests/test_security.py tests/test_free_providers.py tests/test_admin_panel.py
+      - name: Offline API, streaming, free-site, panel/keys and security tests (real HTTP to a local stub upstream)
+        run: pytest -q -s tests/test_api.py tests/test_security.py tests/test_free_providers.py tests/test_admin_panel.py tests/test_provider_keys.py
 
   redis:
     runs-on: ubuntu-latest

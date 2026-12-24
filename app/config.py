@@ -100,6 +100,13 @@ class Settings(BaseSettings):
     provider_daily_requests: str = ""
     provider_daily_tokens: str = ""
 
+    # -- provider key ring (panel-managed keys + automatic rotation) ------
+    # Keys added from /ai-admin are encrypted at rest with a Fernet key derived
+    # from PETROS_SECRET_KEY (or PETROS_ADMIN_TOKEN when this is empty).
+    secret_key: str = ""
+    # How long a key that hit a limit rests when upstream sent no Retry-After.
+    key_cooldown_seconds: float = 3600.0
+
     # -- routing ---------------------------------------------------------
     provider_order: str = (
         "deepseek,nvidia,gemini,openrouter,pollinations,pollinations_gateway,"

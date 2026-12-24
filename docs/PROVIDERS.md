@@ -35,6 +35,27 @@
   - after the cooldown the model is eligible again (half-open probe); a
     success resets failures and closes the circuit.
 
+## Provider key ring and automatic rotation
+
+Key-capable providers (`deepseek`, `nvidia`, `gemini`, `openrouter`,
+`pollinations`, `pollinations_gateway`, `freegateway`) can hold several API
+keys. Add them from `GET /ai-admin` (or `POST /admin/provider-keys`); they are
+encrypted at rest in the state store and listed by masked prefix only. The
+environment key (`PETROS_*_API_KEY`) remains the fallback after the panel keys.
+
+- Keys are tried in order; the first usable key answers.
+- On `429`, `402`, `401` or `403` the key is marked exhausted for its
+  `Retry-After` (or `PETROS_KEY_COOLDOWN_SECONDS`) and the pool retries the same
+  model with the next key in the same request. Later requests use the new
+  active key across every Petros instance (shared state store), so one limited
+  key never stalls the backend.
+- Rotating a key does not open the model circuit. If every key is resting, the
+  provider is skipped (`keys_exhausted`) and becomes available again when the
+  first key's cooldown ends (or immediately with **Reactivate** in `/ai-admin`).
+- `GET /admin/provider-keys` shows each key's state, active id, last used time
+  and error class; `/admin/health` shows `key_source` as `env`, `panel`,
+  `env+panel` or `keyless`.
+
 ## Daily per-provider quotas
 
 Free sites give a limited daily allowance each. `DailyQuota` (`app/pool.py`)

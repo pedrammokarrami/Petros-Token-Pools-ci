@@ -43,7 +43,7 @@ services:
       PETROS_REDIS_URL: redis://redis:6379/0
     ports:
       # Recommended on a single host: bind loopback and put Nginx (HTTPS) in front.
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${PETROS_PUBLISH_PORT:-8080}:8080"
     depends_on:
       redis:
         condition: service_healthy

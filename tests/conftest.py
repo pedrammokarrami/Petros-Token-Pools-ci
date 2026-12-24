@@ -74,6 +74,8 @@ class ApiFactory:
             "PETROS_AIFREE_MODEL": "gpt-6-3-astra",
             "PETROS_PROVIDER_DAILY_REQUESTS": "",
             "PETROS_PROVIDER_DAILY_TOKENS": "",
+            "PETROS_SECRET_KEY": "",
+            "PETROS_KEY_COOLDOWN_SECONDS": "3600",
             "PETROS_REDIS_URL": "",
             "PETROS_REDIS_PREFIX": "petros_pytest:",
             "PETROS_RATE_LIMIT_PER_MINUTE": "0",

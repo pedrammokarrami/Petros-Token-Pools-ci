@@ -19,7 +19,14 @@
   customer API key.
 - The management panel at `/admin` is a static shell: it loads no data until
   the operator enters the admin token, and keeps it only in the tab's
-  `sessionStorage`. Every request it makes is an `X-Admin-Token` call.
+  `sessionStorage`. The dedicated AI key manager at `/ai-admin` (aliased
+  `/ai-admin/api/...`) works the same way. Every request it makes is an
+  `X-Admin-Token` call.
+- Provider API keys added in `/ai-admin` are encrypted at rest with Fernet
+  (the key is derived from `PETROS_SECRET_KEY`, or from `PETROS_ADMIN_TOKEN`
+  when that is empty). The panel API returns only a masked prefix (`sk-abc…`),
+  never the raw key; rotation state and the encrypted keys live in the state
+  store.
 - Logs contain one line per request: request id, hashed key id
   (SHA-256 prefix), provider/model names, token counts, cost, latency, error
   class — never a key, an Authorization header or message content.

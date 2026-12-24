@@ -19,15 +19,35 @@ Edit `.env`:
 
 ```ini
 PETROS_API_KEYS=pk_live_change_me_1,pk_live_change_me_2   # customer keys (comma separated)
-PETROS_ADMIN_TOKEN=<a long random string>                  # operator /admin/* token
+PETROS_ADMIN_TOKEN=<a long random string>                  # operator /admin/* and /ai-admin token
+PETROS_SECRET_KEY=<optional encryption secret for panel provider keys>
 PETROS_REDIS_URL=                                          # compose overwrites it to the Redis service
 PETROS_NVIDIA_API_KEY=<real NVIDIA key>
 PETROS_DEEPSEEK_API_KEY=<real DeepSeek key>
 PETROS_DEEPSEEK_MODEL=deepseek-flash
 PETROS_PROVIDER_ORDER=deepseek,nvidia                      # or nvidia,deepseek
+PETROS_PUBLISH_PORT=8080                                   # host port on 127.0.0.1 (8097 on aigameria.com)
 ```
 
-Generate random values with `openssl rand -hex 24`. Never commit `.env`.
+Provider keys can also be added later from `https://<your-host>/ai-admin`
+(encrypted at rest, multiple keys per provider, automatic rotation on limit);
+the `.env` key stays as the fallback. Generate random values with
+`openssl rand -hex 24`. Never commit `.env`.
+
+### Exposing `/ai-admin` on the Aigameria site server
+
+On the server that serves `aigameria.com` port 8080 is already the coach, so
+publish Petros on `127.0.0.1:8097` (`PETROS_PUBLISH_PORT=8097`) and add the
+locations from [`deploy/nginx/aigameria-ai-admin.conf`](../deploy/nginx/aigameria-ai-admin.conf)
+to the `aigameria.com` vhost (the `deploy-hub.yml` workflow writes the same
+`/ai-admin` locations into `/etc/nginx/snippets/aigameria-ai.conf`). Then
+
+```
+https://aigameria.com/ai-admin
+```
+
+is the dedicated AI API key page: sign in with `PETROS_ADMIN_TOKEN`, add or
+remove provider keys, see which key is active and reactivate a resting one.
 
 ## 3. Start with Docker Compose
 

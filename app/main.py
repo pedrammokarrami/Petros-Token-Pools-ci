@@ -5,11 +5,16 @@ Endpoints:
   GET  /v1/models
   GET  /health                (public liveness, sanitized)
   GET  /admin                 (management panel UI)
+  GET  /ai-admin              (dedicated AI API key manager page)
   GET  /admin/usage           (operator, X-Admin-Token)
   GET  /admin/health          (operator, X-Admin-Token)
   GET  /admin/keys            (operator: managed API keys)
   POST /admin/keys            (operator: create a key, shown once)
   DELETE /admin/keys/{id}     (operator: revoke a key)
+  GET  /admin/provider-keys   (operator: provider key ring; alias /ai-admin/api/provider-keys)
+  POST /admin/provider-keys   (operator: add a provider API key, encrypted at rest)
+  DELETE /admin/provider-keys/{provider}/{id}   (operator: remove a provider key)
+  POST /admin/provider-keys/{provider}/{id}/reset (operator: reactivate an exhausted key)
   GET  /admin/quotas          (operator: daily quota limits)
   PUT  /admin/quotas          (operator: set runtime quota overrides)
   POST /admin/circuits/reset  (operator: close open circuits)
@@ -32,13 +37,14 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 import httpx
-from fastapi import Body, Depends, FastAPI, Header, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
 from .config import Settings, get_settings
 from .keys import KEY_PREFIX, KeyManager
+from .keyring import KEY_PROVIDERS
 from .pool import PoolError, ProviderPool, utc_day
 from .providers import PROVIDER_NAMES
 from .store import StateStore
@@ -459,6 +465,7 @@ def create_app() -> FastAPI:
         store = StateStore(settings)
         await store.connect()
         pool = ProviderPool(settings, client, store)
+        await pool.keyring.refresh(force=True)
         app.state.settings = settings
         app.state.store = store
         app.state.pool = pool
@@ -554,6 +561,7 @@ def create_app() -> FastAPI:
         settings = _settings_of(request)
         pool: ProviderPool = request.app.state.pool
         store: StateStore = request.app.state.store
+        await pool.keyring.refresh()
         redis_ok = await store.ping()
         configured = sum(1 for provider in pool.providers.values() if provider.configured)
         registered = sum(len(provider.models()) for provider in pool.providers.values())
@@ -572,6 +580,7 @@ def create_app() -> FastAPI:
         request: Request, auth: AuthContext = Depends(require_api_key)
     ) -> Dict[str, Any]:
         pool: ProviderPool = request.app.state.pool
+        await pool.keyring.refresh()
         return {"object": "list", "data": pool.model_catalog()}
 
     @app.post("/v1/chat/completions")
@@ -706,6 +715,7 @@ def create_app() -> FastAPI:
 
     # -- management panel (static shell + operator endpoints) --------------
     admin_html_path = Path(__file__).with_name("admin.html")
+    ai_admin_html_path = Path(__file__).with_name("ai_admin.html")
 
     @app.get("/admin", include_in_schema=False)
     @app.get("/admin/", include_in_schema=False)
@@ -719,6 +729,112 @@ def create_app() -> FastAPI:
                 "<h1>Petros Token Pools</h1><p>The admin panel file is missing.</p></body>"
             )
         return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+
+    @app.get("/ai-admin", include_in_schema=False)
+    @app.get("/ai-admin/", include_in_schema=False)
+    async def ai_admin_page() -> HTMLResponse:
+        try:
+            html = ai_admin_html_path.read_text(encoding="utf-8")
+        except OSError:
+            html = (
+                "<!doctype html><meta charset='utf-8'><title>AI API keys</title>"
+                "<body style='font-family:system-ui;background:#080c16;color:#e6edf7;padding:40px'>"
+                "<h1>AI API keys</h1><p>The AI key manager page is missing.</p></body>"
+            )
+        return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+
+    provider_keys_router = APIRouter(dependencies=[Depends(require_admin)])
+
+    @provider_keys_router.get("/provider-keys")
+    async def list_provider_keys(request: Request) -> Dict[str, Any]:
+        settings = _settings_of(request)
+        pool: ProviderPool = request.app.state.pool
+        env_keys = {name: provider.key for name, provider in pool.providers.items()}
+        keyless = {
+            name: bool(getattr(provider, "keyless", False))
+            for name, provider in pool.providers.items()
+        }
+        rows = await pool.keyring.list_providers(env_keys, keyless)
+        titles = {name: pool.providers[name].title for name in KEY_PROVIDERS if name in pool.providers}
+        return {
+            "ok": True,
+            "providers": [
+                {**row, "title": titles.get(row["provider"], row["provider"])} for row in rows
+            ],
+            "cooldown_seconds": float(settings.key_cooldown_seconds),
+            "rotation": "automatic",
+        }
+
+    @provider_keys_router.post("/provider-keys")
+    async def add_provider_key(
+        request: Request, payload: Dict[str, Any] = Body(default={})
+    ) -> JSONResponse:
+        pool: ProviderPool = request.app.state.pool
+        body = payload if isinstance(payload, dict) else {}
+        provider = str(body.get("provider") or "").strip().lower()
+        label = body.get("label")
+        secret = body.get("key")
+        if provider not in KEY_PROVIDERS:
+            raise ApiError(
+                400,
+                "invalid_request",
+                f"'provider' must be one of: {', '.join(KEY_PROVIDERS)}.",
+                error_type="invalid_request_error",
+                param="provider",
+            )
+        if not isinstance(secret, str) or not secret.strip():
+            raise ApiError(
+                400,
+                "invalid_request",
+                "'key' is required.",
+                error_type="invalid_request_error",
+                param="key",
+            )
+        try:
+            record = await pool.keyring.add_key(provider, str(label or ""), secret)
+        except ValueError as exc:
+            raise ApiError(
+                400, "invalid_request", str(exc), error_type="invalid_request_error", param="key"
+            ) from None
+        return JSONResponse(status_code=201, content={"ok": True, "record": record})
+
+    @provider_keys_router.delete("/provider-keys/{provider}/{key_id}")
+    async def delete_provider_key(
+        provider: str, key_id: str, request: Request
+    ) -> Dict[str, Any]:
+        pool: ProviderPool = request.app.state.pool
+        try:
+            removed = await pool.keyring.delete_key(provider.strip().lower(), key_id)
+        except ValueError as exc:
+            raise ApiError(
+                400, "invalid_request", str(exc), error_type="invalid_request_error", param="id"
+            ) from None
+        if not removed:
+            raise ApiError(
+                404,
+                "key_not_found",
+                "That provider key does not exist.",
+                error_type="invalid_request_error",
+            )
+        return {"ok": True, "removed": key_id}
+
+    @provider_keys_router.post("/provider-keys/{provider}/{key_id}/reset")
+    async def reset_provider_key(
+        provider: str, key_id: str, request: Request
+    ) -> Dict[str, Any]:
+        pool: ProviderPool = request.app.state.pool
+        reset = await pool.keyring.reset_key(provider.strip().lower(), key_id)
+        if not reset:
+            raise ApiError(
+                404,
+                "key_not_found",
+                "That provider key does not exist or was not exhausted.",
+                error_type="invalid_request_error",
+            )
+        return {"ok": True, "reset": key_id}
+
+    app.include_router(provider_keys_router, prefix="/admin")
+    app.include_router(provider_keys_router, prefix="/ai-admin/api")
 
     @app.get("/admin/keys")
     async def admin_list_keys(request: Request, _admin: None = Depends(require_admin)) -> Dict[str, Any]:

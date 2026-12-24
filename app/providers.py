@@ -487,6 +487,7 @@ class CompletionResult:
     error: str = ""
     error_class: str = ""
     retry_after: Optional[int] = None
+    key_id: str = ""
 
     def to_attempt(self) -> Dict[str, Any]:
         return {
@@ -509,12 +510,14 @@ class ProviderCallError(Exception):
         message: str = "",
         *,
         retry_after: Optional[int] = None,
+        key_id: str = "",
     ) -> None:
         super().__init__(message or error_class)
         self.error_class = error_class or "unknown"
         self.status = int(status)
         self.message = message or error_class
         self.retry_after = retry_after
+        self.key_id = key_id
 
 
 @dataclass
@@ -524,6 +527,7 @@ class StreamEvent:
     reasoning_content: str = ""
     finish_reason: str = ""
     usage: Optional[Dict[str, int]] = None
+    key_id: str = ""
 
 
 class OpenAICompatibleProvider:
@@ -533,6 +537,7 @@ class OpenAICompatibleProvider:
     title: str = ""
     endpoint: str = "/v1/chat/completions"
     keyless: bool = False
+    keyring: Any = None
 
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
         self.settings = settings
@@ -544,7 +549,15 @@ class OpenAICompatibleProvider:
 
     @property
     def configured(self) -> bool:
-        return bool(self.key)
+        if self.key:
+            return True
+        return bool(self.keyring is not None and self.keyring.has_keys(self.name))
+
+    async def resolve_key(self) -> Tuple[str, str]:
+        """The (key_id, secret) to use for this call, from the panel key ring."""
+        if self.keyring is not None:
+            return await self.keyring.active_key(self.name, self.key)
+        return (("env", self.key) if self.key else ("", ""))
 
     @property
     def base(self) -> str:
@@ -567,13 +580,14 @@ class OpenAICompatibleProvider:
     def routes(self) -> List[str]:
         return [spec.model for spec in self.models()]
 
-    def headers(self) -> Dict[str, str]:
+    def headers(self, key: Optional[str] = None) -> Dict[str, str]:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        if self.key:
-            headers["Authorization"] = f"Bearer {self.key}"
+        use_key = self.key if key is None else key
+        if use_key:
+            headers["Authorization"] = f"Bearer {use_key}"
         return headers
 
     def build_payload(
@@ -613,6 +627,18 @@ class OpenAICompatibleProvider:
             return CompletionResult(
                 self.name, model, False, 0, 0, usage=zero, error="no_key", error_class="not_configured"
             )
+        key_id, active_key = await self.resolve_key()
+        if not active_key and not self.keyless:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                429,
+                0,
+                usage=zero,
+                error="all API keys for this provider are rate limited",
+                error_class="keys_exhausted",
+            )
         url = self.base + self.endpoint
         payload = self.build_payload(
             model=model,
@@ -626,7 +652,7 @@ class OpenAICompatibleProvider:
             response = await self.client.post(
                 url,
                 json=payload,
-                headers=self.headers(),
+                headers=self.headers(active_key),
                 timeout=httpx.Timeout(limit, connect=min(10.0, limit)),
             )
         except httpx.TimeoutException as exc:
@@ -639,6 +665,7 @@ class OpenAICompatibleProvider:
                 usage=zero,
                 error=redact_secrets(str(exc)[:300] or "timeout"),
                 error_class="timeout",
+                key_id=key_id,
             )
         except Exception as exc:  # noqa: BLE001 - any transport error is a network failure
             return CompletionResult(
@@ -650,6 +677,7 @@ class OpenAICompatibleProvider:
                 usage=zero,
                 error=redact_secrets(str(exc)[:300]),
                 error_class="network",
+                key_id=key_id,
             )
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         try:
@@ -697,6 +725,7 @@ class OpenAICompatibleProvider:
             error="" if ok else (error_text or "failed"),
             error_class="" if ok else (error_class or "unknown"),
             retry_after=retry_after if not ok else None,
+            key_id=key_id,
         )
 
     async def stream(
@@ -710,6 +739,9 @@ class OpenAICompatibleProvider:
     ) -> AsyncIterator[StreamEvent]:
         if not self.configured:
             raise ProviderCallError("not_configured", 0, "no_key")
+        key_id, active_key = await self.resolve_key()
+        if not active_key and not self.keyless:
+            raise ProviderCallError("keys_exhausted", 429, "all API keys for this provider are rate limited")
         url = self.base + self.endpoint
         payload = self.build_payload(
             model=model,
@@ -721,9 +753,10 @@ class OpenAICompatibleProvider:
         limit = max(1.0, min(float(timeout), float(self.default_timeout)))
         request_timeout = httpx.Timeout(limit, connect=min(10.0, limit))
         status = 0
+        done_sent = False
         try:
             async with self.client.stream(
-                "POST", url, json=payload, headers=self.headers(), timeout=request_timeout
+                "POST", url, json=payload, headers=self.headers(active_key), timeout=request_timeout
             ) as response:
                 status = response.status_code
                 if status >= 400:
@@ -738,6 +771,7 @@ class OpenAICompatibleProvider:
                         status,
                         text,
                         retry_after=parse_retry_after(response.headers),
+                        key_id=key_id,
                     )
                 async for raw_line in response.aiter_lines():
                     line = (raw_line or "").strip()
@@ -762,6 +796,7 @@ class OpenAICompatibleProvider:
                             classify_failure(200, text) or "generation_failed",
                             status or 200,
                             text,
+                            key_id=key_id,
                         )
                     usage_obj = obj.get("usage")
                     if isinstance(usage_obj, dict):
@@ -783,13 +818,20 @@ class OpenAICompatibleProvider:
                     if content or reasoning:
                         yield StreamEvent(kind="delta", content=content, reasoning_content=reasoning)
                     if finish:
-                        yield StreamEvent(kind="done", finish_reason=finish)
+                        done_sent = True
+                        yield StreamEvent(kind="done", finish_reason=finish, key_id=key_id)
+            if not done_sent:
+                yield StreamEvent(kind="done", finish_reason="stop", key_id=key_id)
         except ProviderCallError:
             raise
         except httpx.TimeoutException as exc:
-            raise ProviderCallError("timeout", status, redact_secrets(str(exc)[:300] or "timeout")) from None
+            raise ProviderCallError(
+                "timeout", status, redact_secrets(str(exc)[:300] or "timeout"), key_id=key_id
+            ) from None
         except Exception as exc:  # noqa: BLE001
-            raise ProviderCallError("network", status, redact_secrets(str(exc)[:300])) from None
+            raise ProviderCallError(
+                "network", status, redact_secrets(str(exc)[:300]), key_id=key_id
+            ) from None
 
 
 class DeepSeekProvider(OpenAICompatibleProvider):
@@ -1487,7 +1529,9 @@ class FreeGatewayProvider(OpenAICompatibleProvider):
 
     @property
     def keyless(self) -> bool:
-        return not bool(self.key)
+        return not bool(self.key) and not (
+            self.keyring is not None and self.keyring.has_keys(self.name)
+        )
 
     @property
     def default_timeout(self) -> float:

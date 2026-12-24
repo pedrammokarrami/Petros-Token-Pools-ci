@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Petros Token Pools — AI API keys</title>
+<style>
+  :root {
+    --bg: #060a13;
+    --bg-2: #0b1222;
+    --panel: rgba(16, 24, 42, 0.74);
+    --line: rgba(140, 172, 255, 0.14);
+    --line-strong: rgba(140, 172, 255, 0.3);
+    --txt: #e9f0fd;
+    --muted: #8ea1c4;
+    --accent: #5fe1ff;
+    --accent-2: #9d7bff;
+    --ok: #49e3a1;
+    --warn: #ffc65c;
+    --bad: #ff6b84;
+    --radius: 18px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    color: var(--txt);
+    background: var(--bg);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  body::before {
+    content: "";
+    position: fixed; inset: 0; z-index: -2;
+    background:
+      radial-gradient(900px 520px at 10% -10%, rgba(95, 225, 255, 0.18), transparent 60%),
+      radial-gradient(820px 500px at 96% 2%, rgba(157, 123, 255, 0.17), transparent 62%),
+      radial-gradient(700px 600px at 55% 112%, rgba(73, 227, 161, 0.07), transparent 60%),
+      linear-gradient(180deg, var(--bg-2), var(--bg) 55%);
+  }
+  body::after {
+    content: "";
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0.32;
+    background-image:
+      linear-gradient(rgba(140, 172, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(140, 172, 255, 0.05) 1px, transparent 1px);
+    background-size: 46px 46px;
+    mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 78%);
+  }
+  [hidden] { display: none !important; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--accent); text-decoration: none; }
+  .glass {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 26px 16px 70px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 42px; height: 42px; border-radius: 13px; flex: none;
+    background: linear-gradient(140deg, var(--accent), var(--accent-2));
+    display: grid; place-items: center;
+    color: #041018; font-weight: 800; font-size: 15px;
+    box-shadow: 0 10px 30px rgba(95, 225, 255, 0.25);
+  }
+  .brand-name { font-weight: 700; font-size: 15px; }
+  .brand-sub { font-size: 12px; color: var(--muted); }
+  .top {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    flex-wrap: wrap; margin-bottom: 18px;
+  }
+  .top-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .top h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+  .top p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  .btn {
+    border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 12px;
+    padding: 10px 15px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    font-weight: 600;
+    transition: transform 0.12s, border-color 0.18s, background 0.18s;
+  }
+  .btn:hover { border-color: rgba(95, 225, 255, 0.5); background: rgba(95, 225, 255, 0.08); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    border-color: transparent; color: #041018;
+    background: linear-gradient(135deg, var(--accent), #8fd4ff 45%, var(--accent-2));
+    box-shadow: 0 12px 30px rgba(95, 225, 255, 0.22);
+  }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.small { padding: 7px 11px; font-size: 12px; border-radius: 10px; }
+  .btn.danger { color: #ffd9df; border-color: rgba(255, 107, 132, 0.35); }
+  .btn.danger:hover { background: rgba(255, 107, 132, 0.12); border-color: rgba(255, 107, 132, 0.6); }
+  .btn:disabled { opacity: 0.55; cursor: default; }
+  input[type="text"], input[type="password"] {
+    width: 100%;
+    background: rgba(6, 12, 24, 0.72);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 11px 13px;
+    outline: none;
+    transition: border-color 0.18s, box-shadow 0.18s;
+  }
+  input:focus {
+    border-color: rgba(95, 225, 255, 0.55);
+    box-shadow: 0 0 0 3px rgba(95, 225, 255, 0.12);
+  }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 11px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .login-wrap { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+  .login-card { width: min(430px, 100%); padding: 32px 28px; display: flex; flex-direction: column; gap: 15px; }
+  .login-card h1 { margin: 4px 0 0; font-size: 23px; letter-spacing: -0.02em; }
+  .login-card p { margin: 0; color: var(--muted); font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .error-text { color: #ffb3c0; font-size: 13px; min-height: 18px; }
+  code, .mono { font-family: var(--mono); font-size: 12px; }
+  .banner {
+    padding: 15px 17px; border-radius: 16px; margin-bottom: 16px;
+    display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap;
+  }
+  .banner .dot { margin-top: 5px; }
+  .banner strong { display: block; margin-bottom: 2px; }
+  .banner small { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .card { padding: 17px; border-radius: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .card-head .title { font-weight: 700; font-size: 16px; }
+  .card-head .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(73, 227, 161, 0.65); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 10px rgba(255, 198, 92, 0.55); }
+  .dot.bad { background: var(--bad); box-shadow: 0 0 10px rgba(255, 107, 132, 0.6); }
+  .dot.idle { background: #5d7096; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .tag.ok { color: #bdf5de; border-color: rgba(73, 227, 161, 0.35); background: rgba(73, 227, 161, 0.09); }
+  .tag.warn { color: #ffe4ad; border-color: rgba(255, 198, 92, 0.35); background: rgba(255, 198, 92, 0.09); }
+  .tag.bad { color: #ffd0d8; border-color: rgba(255, 107, 132, 0.38); background: rgba(255, 107, 132, 0.1); }
+  .tag.accent { color: #c8f5ff; border-color: rgba(95, 225, 255, 0.35); background: rgba(95, 225, 255, 0.09); }
+  .keys { display: flex; flex-direction: column; gap: 8px; }
+  .key-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 11px; border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(6, 12, 24, 0.45);
+    min-width: 0;
+  }
+  .key-row .body { flex: 1; min-width: 0; }
+  .key-row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .key-row .meta { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .key-row .actions { display: flex; gap: 6px; flex: none; }
+  .add-form { display: grid; grid-template-columns: 1fr; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .add-form .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .add-form .row .field { flex: 1; min-width: 130px; }
+  .empty { color: var(--muted); font-size: 13px; padding: 6px 2px; }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; z-index: 50;
+    padding: 11px 15px; border-radius: 12px;
+    background: rgba(12, 20, 36, 0.95); border: 1px solid var(--line-strong);
+    font-size: 13px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    opacity: 0; transform: translateY(8px); pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    max-width: min(360px, calc(100vw - 36px));
+  }
+  .toast.show { opacity: 1; transform: none; }
+  .toast.bad { border-color: rgba(255, 107, 132, 0.5); color: #ffd0d8; }
+  @media (max-width: 640px) {
+    .wrap { padding: 16px 12px 60px; }
+    .grid { grid-template-columns: 1fr; }
+    .top h1 { font-size: 20px; }
+    .key-row { flex-wrap: wrap; }
+    .key-row .actions { width: 100%; justify-content: flex-end; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<section id="login-view" class="login-wrap">
+  <form id="login-form" class="login-card glass" autocomplete="off">
+    <div class="brand">
+      <div class="brand-mark">P</div>
+      <div>
+        <div class="brand-name">Petros Token Pools</div>
+        <div class="brand-sub">AI API keys · automatic rotation</div>
+      </div>
+    </div>
+    <h1>AI API key manager</h1>
+    <p>Sign in with the same admin token (<code>PETROS_ADMIN_TOKEN</code>) used for the management panel.</p>
+    <div class="field">
+      <label for="admin-token">Admin token</label>
+      <input id="admin-token" type="password" placeholder="••••••••••••••••" autocomplete="current-password" required>
+    </div>
+    <div id="login-error" class="error-text"></div>
+    <button class="btn primary" type="submit">Open key manager</button>
+    <div class="hint">Add several API keys for each provider. When a key hits its limit, the next key takes over for the whole backend automatically.</div>
+  </form>
+</section>
+
+<div id="app-view" hidden>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <div class="brand-mark">P</div>
+        <div>
+          <div class="brand-name">Petros Token Pools</div>
+          <div class="brand-sub">AI API keys · automatic rotation</div>
+        </div>
+      </div>
+      <div class="top-links">
+        <a class="btn small" href="/admin">Full panel</a>
+        <button id="refresh-btn" class="btn small" type="button">Refresh</button>
+        <button id="logout-btn" class="btn small" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <div class="top" style="margin-bottom:14px">
+      <div>
+        <h1>AI API keys</h1>
+        <p>Keys are tried in order: panel keys first, then the environment key. On a rate limit, empty balance or refused key (429 / 402 / 401 / 403) the key rests for its cooldown and the next key answers every site through the backend.</p>
+      </div>
+    </div>
+
+    <div class="banner glass">
+      <span class="dot ok"></span>
+      <div style="flex:1;min-width:220px">
+        <strong>Automatic rotation is on</strong>
+        <small id="rotation-note">When a key hits its limit, it is marked exhausted and the next key is used immediately — for this request and every later request across the backend.</small>
+      </div>
+      <span class="tag accent" id="updated-at">Loading…</span>
+    </div>
+
+    <div id="providers-grid" class="grid"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+  var TOKEN_KEY = 'petros.admin.token';
+  var API = '/ai-admin/api';
+  var state = { token: '', data: null, busy: false };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function fmtAgo(iso) {
+    if (!iso) return 'never';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    var diff = Math.max(0, Date.now() - d.getTime());
+    if (diff < 60000) return Math.floor(diff / 1000) + 's ago';
+    if (diff < 3600000) return Math.floor(diff / 60000) + 'm ago';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + 'h ago';
+    return Math.floor(diff / 86400000) + 'd ago';
+  }
+  function fmtLeft(ts) {
+    var diff = Math.max(0, Math.round(Number(ts || 0) - Date.now() / 1000));
+    if (diff <= 0) return 'ready';
+    if (diff < 3600) return Math.floor(diff / 60) + 'm ' + (diff % 60) + 's left';
+    if (diff < 86400) return Math.floor(diff / 3600) + 'h ' + Math.floor((diff % 3600) / 60) + 'm left';
+    return Math.floor(diff / 86400) + 'd left';
+  }
+  function toast(message, bad) {
+    var el = $('toast');
+    el.textContent = String(message || '');
+    el.className = 'toast show' + (bad ? ' bad' : '');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { el.className = 'toast'; }, 3200);
+  }
+  async function api(path, options) {
+    options = options || {};
+    var headers = { 'Accept': 'application/json' };
+    if (state.token) headers['X-Admin-Token'] = state.token;
+    var init = { method: options.method || 'GET', headers: headers };
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(options.body);
+    }
+    var response;
+    try {
+      response = await fetch(API + path, init);
+    } catch (err) {
+      throw new Error('The server did not answer (' + (err && err.message ? err.message : 'network') + ').');
+    }
+    var text = await response.text();
+    var body = {};
+    if (text) { try { body = JSON.parse(text); } catch (err) { body = { raw: text }; } }
+    if (!response.ok) {
+      var failure = new Error((body && body.error && body.error.message) || ('Request failed with HTTP ' + response.status));
+      failure.status = response.status;
+      throw failure;
+    }
+    return body;
+  }
+  function showLogin(message) {
+    $('app-view').hidden = true;
+    $('login-view').hidden = false;
+    $('login-error').textContent = message || '';
+    $('admin-token').focus();
+  }
+  function showApp() {
+    $('login-view').hidden = true;
+    $('app-view').hidden = false;
+  }
+  async function signIn(token) {
+    state.token = token;
+    try {
+      await api('/provider-keys');
+    } catch (err) {
+      state.token = '';
+      showLogin(err && err.status === 403 ? 'That admin token was rejected.' : (err.message || 'Sign in failed.'));
+      return false;
+    }
+    try { sessionStorage.setItem(TOKEN_KEY, token); } catch (err) { /* private mode */ }
+    showApp();
+    await load();
+    return true;
+  }
+  $('login-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var token = $('admin-token').value.trim();
+    if (token) signIn(token);
+  });
+  $('logout-btn').addEventListener('click', function () {
+    state.token = '';
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (err) { /* ignore */ }
+    showLogin('');
+  });
+  $('refresh-btn').addEventListener('click', function () { load(); });
+
+  async function load() {
+    if (!state.token || state.busy) return;
+    state.busy = true;
+    try {
+      var data = await api('/provider-keys');
+      state.data = data;
+      if (!editing()) render();
+      $('updated-at').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) {
+        showLogin('Your session ended. Enter the admin token again.');
+      } else {
+        toast(err.message || 'Could not load the keys.', true);
+        $('updated-at').textContent = 'Load failed';
+      }
+    } finally {
+      state.busy = false;
+    }
+  }
+  function editing() {
+    var active = document.activeElement;
+    return Boolean(active && active.tagName === 'INPUT' && active.closest('#providers-grid'));
+  }
+
+  function stateTone(keyState) {
+    if (keyState === 'active') return 'ok';
+    if (keyState === 'exhausted') return 'warn';
+    if (keyState === 'disabled') return 'bad';
+    return 'idle';
+  }
+  function stateLabel(key) {
+    if (key.state === 'active') return 'in use';
+    if (key.state === 'exhausted') return 'exhausted · ' + fmtLeft(key.exhausted_until);
+    if (key.state === 'disabled') return 'disabled';
+    return 'standby';
+  }
+  function render() {
+    var data = state.data || {};
+    var providers = data.providers || [];
+    var cooldown = Math.round(Number(data.cooldown_seconds || 0));
+    $('rotation-note').textContent =
+      'Automatic rotation is on. A key that hits its limit rests for its Retry-After (default ' +
+      Math.round(cooldown / 60) + ' min) while the next key is used immediately across the whole backend.';
+    $('providers-grid').innerHTML = providers.map(function (provider) {
+      var keys = provider.keys || [];
+      var activeKey = keys.filter(function (k) { return k.state === 'active'; })[0];
+      var headTag = activeKey
+        ? '<span class="tag ok"><span class="dot ok"></span>active: ' + esc(activeKey.label || activeKey.prefix) + '</span>'
+        : (keys.length
+            ? '<span class="tag warn"><span class="dot warn"></span>no usable key</span>'
+            : '<span class="tag"><span class="dot idle"></span>no key</span>');
+      var rows = keys.map(function (key) {
+        var tone = stateTone(key.state);
+        var meta = [];
+        meta.push(key.source === 'env' ? 'from .env' : 'panel key');
+        if (key.prefix) meta.push(key.prefix);
+        if (key.last_used_at) meta.push('used ' + fmtAgo(key.last_used_at));
+        if (key.state === 'exhausted' && key.last_error_class) meta.push('by ' + key.last_error_class);
+        var actions = '';
+        if (key.state === 'exhausted') {
+          actions += '<button class="btn small" type="button" data-reset="' + esc(provider.provider) + '|' + esc(key.id) + '">Reactivate</button>';
+        }
+        if (key.source !== 'env') {
+          actions += '<button class="btn small danger" type="button" data-delete="' + esc(provider.provider) + '|' + esc(key.id) + '">Delete</button>';
+        }
+        return '<div class="key-row"><span class="dot ' + tone + '"></span>' +
+          '<div class="body"><div class="name">' + esc(key.label || key.prefix || key.id) + '</div>' +
+          '<div class="meta">' + esc(meta.join(' · ')) + '</div></div>' +
+          '<span class="tag ' + (tone === 'idle' ? '' : tone) + '">' + esc(stateLabel(key)) + '</span>' +
+          (actions ? '<div class="actions">' + actions + '</div>' : '') + '</div>';
+      }).join('');
+      return '<div class="card glass" data-provider-card="' + esc(provider.provider) + '">' +
+        '<div class="card-head"><div><div class="title">' + esc(provider.title || provider.provider) + '</div>' +
+        '<div class="sub">' + esc(provider.provider) + (provider.env_key_set ? ' · environment key set' : ' · no environment key') + '</div></div>' +
+        headTag + '</div>' +
+        '<div class="keys">' + (rows || '<div class="empty">No key added yet. Add one below.</div>') + '</div>' +
+        '<form class="add-form" data-add="' + esc(provider.provider) + '">' +
+        '<div class="row">' +
+        '<div class="field"><label>Label</label><input type="text" name="label" maxlength="60" placeholder="Key 1"></div>' +
+        '<div class="field" style="flex:2"><label>API key</label>' +
+        '<input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="paste the provider key" required></div>' +
+        '</div>' +
+        '<button class="btn primary" type="submit">Add key for ' + esc(provider.title || provider.provider) + '</button>' +
+        '</form></div>';
+    }).join('') || '<div class="empty">No key-capable providers.</div>';
+  }
+
+  document.addEventListener('submit', async function (event) {
+    var form = event.target && event.target.closest ? event.target.closest('form[data-add]') : null;
+    if (!form) return;
+    event.preventDefault();
+    var provider = form.getAttribute('data-add');
+    var labelEl = form.querySelector('input[name="label"]');
+    var keyEl = form.querySelector('input[name="key"]');
+    var secret = keyEl ? keyEl.value.trim() : '';
+    if (!secret) return;
+    var button = form.querySelector('button[type="submit"]');
+    if (button) { button.disabled = true; button.textContent = 'Adding…'; }
+    try {
+      await api('/provider-keys', {
+        method: 'POST',
+        body: { provider: provider, label: labelEl ? labelEl.value.trim() : '', key: secret }
+      });
+      if (keyEl) keyEl.value = '';
+      if (labelEl) labelEl.value = '';
+      toast('Key added for ' + provider + '.');
+      await load();
+    } catch (err) {
+      toast(err.message || 'Could not add the key.', true);
+    } finally {
+      if (button) button.disabled = false;
+      if (button) button.textContent = 'Add key for ' + provider;
+      load();
+    }
+  });
+
+  document.addEventListener('click', async function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var resetBtn = target.closest('[data-reset]');
+    if (resetBtn) {
+      var parts = resetBtn.getAttribute('data-reset').split('|');
+      resetBtn.disabled = true;
+      try {
+        await api('/provider-keys/' + encodeURIComponent(parts[0]) + '/' + encodeURIComponent(parts[1]) + '/reset', { method: 'POST' });
+        toast('Key reactivated.');
+        await load();
+      } catch (err) {
+        toast(err.message || 'Could not reactivate the key.', true);
+        resetBtn.disabled = false;
+      }
+      return;
+    }
+    var delBtn = target.closest('[data-delete]');
+    if (delBtn) {
+      var pair = delBtn.getAttribute('data-delete').split('|');
+      if (!window.confirm('Remove this API key?')) return;
+      delBtn.disabled = true;
+      try {
+        await api('/provider-keys/' + encodeURIComponent(pair[0]) + '/' + encodeURIComponent(pair[1]), { method: 'DELETE' });
+        toast('Key removed.');
+        await load();
+      } catch (err) {
+        toast(err.message || 'Could not remove the key.', true);
+        delBtn.disabled = false;
+      }
+    }
+  });
+
+  var saved = '';
+  try { saved = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (err) { saved = ''; }
+  if (saved) signIn(saved); else showLogin('');
+  setInterval(function () {
+    if (state.token && document.visibilityState === 'visible' && !state.busy) load();
+  }, 8000);
+}());
+</script>
+</body>
+</html>

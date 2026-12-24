@@ -159,13 +159,19 @@ wrong token → `403 admin_token_rejected`.
 
 The management panel is served at `GET /admin` (a static page that asks for
 the admin token and sends it as `X-Admin-Token`; the page itself carries no
-data or secret). Every operator endpoint below is also usable directly with
-the same header:
+data or secret). The dedicated provider-key manager is served at
+`GET /ai-admin` and calls the same endpoints through the alias
+`/ai-admin/api/provider-keys…`. Every operator endpoint below is also usable
+directly with the same header:
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/admin/usage` | Exact usage, cost, per-provider/model counters and recent requests |
-| GET | `/admin/health` | Providers, key source, circuits, models and daily quota counters |
+| GET | `/admin/health` | Providers, key source (`env`, `panel`, `env+panel`, `keyless`), circuits, models and daily quota counters |
+| GET | `/admin/provider-keys` | Provider key ring: every provider's masked keys (prefix only), states (`active`, `standby`, `exhausted`, `disabled`), active key id, cooldown seconds |
+| POST | `/admin/provider-keys` | `{"provider":"deepseek","label":"Key 1","key":"sk-…"}` → `201 {record}`; the key is encrypted at rest and never returned again (only `prefix`) |
+| DELETE | `/admin/provider-keys/{provider}/{id}` | Remove a panel key (the `env` key comes from `.env` and returns `400`) |
+| POST | `/admin/provider-keys/{provider}/{id}/reset` | Reactivate a resting key immediately (managed or `env`) |
 | GET | `/admin/keys` | Managed keys (label, prefix, created, last used, status) plus the environment key count |
 | POST | `/admin/keys` | `{"label": "Aigameria site"}` → `201 {key, record}`; the raw `pk_live_…` key is returned once and stored only as a SHA-256 hash |
 | DELETE | `/admin/keys/{id}` | Revoke a managed key (it is refused with `401 invalid_api_key` afterwards); unknown id → `404 key_not_found` |
@@ -173,6 +179,22 @@ the same header:
 | PUT | `/admin/quotas` | `{"updates": {"pollinations": {"requests": 50, "tokens": 100000}}}`; `0` = unlimited, `null` removes the override (back to `PETROS_PROVIDER_DAILY_*`); unknown provider or negative value → `400` |
 | POST | `/admin/circuits/reset` | `{}` resets every circuit, `{"provider": "deepseek"}` resets one provider |
 | POST | `/admin/chat` | Test playground: same body as `/v1/chat/completions` (non-streaming), runs through the pool and is recorded with `api_key_id: "admin"` |
+
+### Provider key rotation
+
+For every key-capable provider (`deepseek`, `nvidia`, `gemini`, `openrouter`,
+`pollinations`, `pollinations_gateway`, `freegateway`) the pool keeps an
+ordered ring: panel keys in the order added, then the environment key. The
+first usable key is used. When the upstream answers 429, 402, 401 or 403, the
+key is marked exhausted until its cooldown ends (`Retry-After` when sent,
+otherwise `PETROS_KEY_COOLDOWN_SECONDS`), the next usable key is used for the
+same request (before the first client byte in streaming too), and all later
+requests use that next key — the ring lives in the shared state store, so the
+whole backend follows the rotation. If every key rests, the provider is skipped
+in `petros-auto` (reason `keys_exhausted`) and an explicit model on it answers
+`429 rate_limit_exceeded` with `Retry-After` until the first key becomes usable
+again or is reactivated in `/ai-admin`. A rotated key is not a model failure;
+the model circuit is not opened.
 
 ### `GET /admin/usage`
 

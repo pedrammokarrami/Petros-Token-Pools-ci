@@ -4,3 +4,4 @@ httpx>=0.27,<1.0
 pydantic>=2.7,<3.0
 pydantic-settings>=2.3,<3.0
 redis>=5.0,<7.0
+cryptography>=42,<47

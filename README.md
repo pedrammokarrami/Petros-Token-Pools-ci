@@ -34,6 +34,15 @@ needs only this API.
   for each site (stored hashed, shown once), edit daily request/token quotas at
   runtime, close open circuits. All panel data goes through the same
   `X-Admin-Token` endpoints; the page itself holds no data or secret.
+- **AI API keys with automatic rotation**: `GET /ai-admin` is a dedicated key
+  manager page for provider API keys. Add several keys per provider (stored
+  encrypted at rest, only a masked prefix is shown). The pool uses the first
+  usable key (panel keys first, then the environment key); when a key hits its
+  limit or is refused (HTTP 429/402/401/403) it rests for its Retry-After (or
+  `PETROS_KEY_COOLDOWN_SECONDS`) and the next key takes over immediately for
+  the whole backend — the retry happens inside the same request before the
+  first client byte, and all later requests use the new active key until the
+  resting key becomes usable again.
 - **Provider pool** (`app/providers.py`, `app/pool.py`): DeepSeek, NVIDIA,
   Google Gemini and OpenRouter plus keyless free sites (Pollinations classic,
   DuckDuckGo AI Chat, AIFreeForever), the keyed Pollinations gateway and an
@@ -147,6 +156,8 @@ operator endpoint `GET /admin/health`.
 | GET | `/v1/models` | Bearer API key | OpenAI-style model list |
 | GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
 | GET | `/admin` | public shell (token in page) | Management panel UI |
+| GET | `/ai-admin` | public shell (token in page) | Dedicated AI API key manager (add provider keys, see rotation) |
+| GET | `/admin/provider-keys` · POST `/admin/provider-keys` · DELETE `/admin/provider-keys/{provider}/{id}` · POST `/admin/provider-keys/{provider}/{id}/reset` | `X-Admin-Token` | Provider key ring (encrypted at rest; alias `/ai-admin/api/provider-keys…`) |
 | GET | `/admin/usage` | `X-Admin-Token` | Exact usage, cost and recent requests (operator) |
 | GET | `/admin/health` | `X-Admin-Token` | Providers, keys configured, circuits, daily quotas (operator) |
 | GET | `/admin/keys` · POST `/admin/keys` · DELETE `/admin/keys/{id}` | `X-Admin-Token` | Managed site API keys (create/revoke; shown once) |
@@ -166,7 +177,10 @@ All settings are environment variables (`PETROS_*`); see
 |---|---|
 | `PETROS_API_KEYS` | Comma-separated customer API keys. Empty = 401 fail-closed in production (development + `PETROS_ALLOW_ANONYMOUS=true` is the only exception) |
 | `PETROS_ADMIN_TOKEN` | Operator token for `/admin/*`; empty = fail-closed |
-| `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | Provider keys (server-side only). Empty disables that provider; environment fallbacks `GEMINI_API_KEY` / `OPENROUTER_API_KEY` are also read |
+| `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | Provider keys (server-side only). Empty disables that provider; environment fallbacks `GEMINI_API_KEY` / `OPENROUTER_API_KEY` are also read. More keys for the same provider can be added in `/ai-admin` |
+| `PETROS_SECRET_KEY` | Optional encryption secret for provider keys added in `/ai-admin` (empty derives it from `PETROS_ADMIN_TOKEN`; keep it stable) |
+| `PETROS_KEY_COOLDOWN_SECONDS` | How long a key that hit its limit rests when the upstream sent no `Retry-After` (default 3600); the next key is used meanwhile |
+| `PETROS_PUBLISH_PORT` | Host port Compose publishes on `127.0.0.1` (default 8080; use 8097 on the Aigameria server where 8080 is the coach) |
 | `PETROS_POLLINATIONS_ENABLED`, `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_AIFREE_ENABLED` | Keyless free sites (no provider key). Pollinations and DuckDuckGo are on by default; AIFreeForever is off by default |
 | `PETROS_POLLINATIONS_TOKEN` | Optional free token: unlocks the Pollinations gateway (`pollinations_gateway`) |
 | `PETROS_FREE_GATEWAY_BASE`, `PETROS_FREE_GATEWAY_API_KEY` | Optional free OpenAI-compatible gateway (for example a local router on `http://127.0.0.1:18900/v1`) |
@@ -197,8 +211,11 @@ All settings are environment variables (`PETROS_*`); see
 ```
 app/
   main.py        FastAPI app, OpenAI-compatible routes, auth, error handlers
-  pool.py        routing, failover, streaming hub, circuits, usage ledger
+  pool.py        routing, failover, streaming hub, circuits, usage ledger, key rotation
   providers.py   OpenAI-compatible + keyless free-site clients, verified NVIDIA registry
+  keyring.py     panel-managed provider keys (encrypted at rest) and rotation state
+  keys.py        managed customer API keys (hashed)
+  admin.html     management panel; ai_admin.html dedicated AI key manager
   store.py       Redis-backed state with in-memory fallback
   config.py      PETROS_* settings
   utils.py       secret redaction helpers

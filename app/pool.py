@@ -23,6 +23,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 import httpx
 
 from .config import Settings
+from .keyring import ProviderKeyRing
 from .providers import (
     COUNTER_FIELDS,
     DEEPSEEK,
@@ -54,6 +55,9 @@ RECENT_KEPT = 50
 COUNTER_KEYS = ("requests", "errors") + USAGE_FIELDS + ("cost_usd",)
 QUOTA_TTL_S = 2 * 24 * 3600
 QUOTA_LIMITS_KEY = "quota_limits"
+# Upstream failures that mean the key itself hit its limit or was refused:
+# the pool switches to the next key in the ring for the whole backend.
+KEY_LIMIT_CLASSES = {"rate_limited", "balance", "auth", "forbidden"}
 
 
 def utc_day(now: Optional[float] = None) -> str:
@@ -569,7 +573,10 @@ class ProviderPool:
         self.health = HealthTracker(settings, store)
         self.ledger = UsageLedger(settings, store)
         self.quota = DailyQuota(settings, store)
+        self.keyring = ProviderKeyRing(settings, store)
         self.providers = build_providers(settings, client)
+        for provider in self.providers.values():
+            provider.keyring = self.keyring
 
     # -- catalog and planning --------------------------------------------
     def configured_providers(self) -> List[str]:
@@ -624,6 +631,7 @@ class ProviderPool:
         return known
 
     async def plan(self, requested_model: str) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
+        await self.keyring.refresh()
         model = (requested_model or self.settings.default_model).strip() or self.settings.default_model
         state = await self.health.load()
         now = time.time()
@@ -634,6 +642,11 @@ class ProviderPool:
                 provider = self.providers[provider_name]
                 if not provider.configured:
                     skipped.append({"provider": provider_name, "reason": "not_configured"})
+                    continue
+                if not self.keyring.available(
+                    provider_name, provider.key, bool(getattr(provider, "keyless", False))
+                ):
+                    skipped.append({"provider": provider_name, "reason": "keys_exhausted"})
                     continue
                 quota_reason = await self.quota.exhausted_reason(provider_name)
                 if quota_reason:
@@ -675,6 +688,17 @@ class ProviderPool:
                 "provider_not_configured",
                 "The provider for that model is not configured on this server.",
             )
+        if not self.keyring.available(
+            provider_name, provider.key, bool(getattr(provider, "keyless", False))
+        ):
+            wait = await self.keyring.retry_after(provider_name, provider.key)
+            raise PoolError(
+                429,
+                "rate_limit_exceeded",
+                "All API keys for that provider are rate limited; retry shortly.",
+                error_type="rate_limit_error",
+                retry_after=int(wait or self.settings.rate_limit_cooldown_seconds),
+            )
         quota_reason = await self.quota.exhausted_reason(provider_name)
         if quota_reason:
             raise PoolError(
@@ -697,6 +721,14 @@ class ProviderPool:
         error_class = (result.error_class or "").strip().lower()
         if error_class == "not_configured":
             return PoolError(503, "provider_not_configured", "No AI provider is configured on this server.")
+        if error_class == "keys_exhausted":
+            return PoolError(
+                429,
+                "rate_limit_exceeded",
+                "All API keys for the model provider are rate limited; retry shortly.",
+                error_type="rate_limit_error",
+                retry_after=int(self.settings.rate_limit_cooldown_seconds),
+            )
         if error_class == "timeout":
             return PoolError(504, "upstream_timeout", "The model did not answer in time.")
         if error_class == "rate_limited":
@@ -723,6 +755,19 @@ class ProviderPool:
                 error_type="invalid_request_error",
             )
         return PoolError(502, "upstream_error", "The model request failed.")
+
+    async def _key_limit_error(
+        self, result: CompletionResult, provider_name: str, provider: Any
+    ) -> PoolError:
+        wait = await self.keyring.retry_after(provider_name, provider.key)
+        retry_after = result.retry_after or wait or int(self.settings.rate_limit_cooldown_seconds)
+        return PoolError(
+            429,
+            "rate_limit_exceeded",
+            "The model provider is rate limiting requests; retry shortly.",
+            error_type="rate_limit_error",
+            retry_after=int(retry_after),
+        )
 
     # -- ledger and logging ----------------------------------------------
     async def _record(
@@ -838,23 +883,66 @@ class ProviderPool:
             provider = self.providers[provider_name]
             if await self.quota.exhausted_reason(provider_name):
                 continue
-            result = await provider.complete(
-                model=model_id,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=timeout or float(self.settings.request_timeout),
-            )
+            tried_keys: set = set()
+            result: Optional[CompletionResult] = None
+            while True:
+                if not self.keyring.available(
+                    provider_name, provider.key, bool(getattr(provider, "keyless", False))
+                ):
+                    result = CompletionResult(
+                        provider_name,
+                        model_id,
+                        False,
+                        429,
+                        0,
+                        usage=empty_usage(),
+                        error="all API keys for this provider are rate limited",
+                        error_class="keys_exhausted",
+                    )
+                    break
+                result = await provider.complete(
+                    model=model_id,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout or float(self.settings.request_timeout),
+                )
+                if result.key_id:
+                    tried_keys.add(result.key_id)
+                if result.ok:
+                    break
+                if result.error_class in KEY_LIMIT_CLASSES and result.key_id:
+                    cooldown = float(
+                        result.retry_after or self.settings.key_cooldown_seconds
+                    )
+                    await self.keyring.mark_exhausted(
+                        provider_name, result.key_id, cooldown, result.error_class
+                    )
+                    next_id, _next_secret = await self.keyring.active_key(
+                        provider_name, provider.key
+                    )
+                    if next_id and next_id not in tried_keys:
+                        continue
+                break
+            assert result is not None
             attempts.append(result.to_attempt())
             await self.quota.record(
                 provider_name,
                 _int(clean_usage(result.usage).get("total_tokens")) if result.ok else 0,
             )
             if result.ok:
+                await self.keyring.record_use(provider_name, result.key_id)
                 await self.health.record_success(provider_name, model_id, result.elapsed_ms)
                 winner = result
                 break
-            if result.error_class and result.error_class != "not_configured":
+            key_limit_failure = (
+                result.error_class in KEY_LIMIT_CLASSES and bool(result.key_id)
+            ) or result.error_class == "keys_exhausted"
+            if (
+                result.error_class
+                and result.error_class != "not_configured"
+                and not key_limit_failure
+            ):
                 await self.health.record_failure(
                     provider_name,
                     model_id,
@@ -863,7 +951,10 @@ class ProviderPool:
                     result.error,
                     result.retry_after,
                 )
-            last_error = self._error_from(result)
+            if key_limit_failure:
+                last_error = await self._key_limit_error(result, provider_name, provider)
+            else:
+                last_error = self._error_from(result)
             if result.error_class in REQUEST_CLASSES:
                 break
         elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -953,153 +1044,116 @@ class ProviderPool:
             raise self._no_candidates_error()
         attempts: List[Dict[str, Any]] = []
         last_error = self._no_candidates_error()
+        stop_all = False
         for cand in candidates:
             provider_name = cand["provider"]
             model_id = cand["model"]
             provider = self.providers[provider_name]
             if await self.quota.exhausted_reason(provider_name):
                 continue
-            emitted = False
-            usage = empty_usage()
-            usage_seen = False
-            finish_reason = ""
-            attempt_started = time.perf_counter()
-            try:
-                async for event in provider.stream(
-                    model=model_id,
-                    messages=messages,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    timeout=timeout or float(self.settings.request_timeout),
+            tried_keys: set = set()
+            while True:
+                if not self.keyring.available(
+                    provider_name, provider.key, bool(getattr(provider, "keyless", False))
                 ):
-                    if event.kind == "usage" and event.usage:
-                        usage = add_usage(usage, event.usage)
-                        usage_seen = True
-                        continue
-                    if event.kind == "done":
-                        finish_reason = event.finish_reason or finish_reason
-                        continue
-                    if event.kind != "delta":
-                        continue
-                    if not emitted:
-                        emitted = True
-                        meta = self._meta(
-                            request_id=request_id,
-                            requested_model=model,
-                            provider=provider_name,
-                            model=model_id,
-                            attempts=attempts + [{"provider": provider_name, "model": model_id}],
-                            cost_usd=0.0,
-                            elapsed_ms=int((time.perf_counter() - started) * 1000),
-                            stream=True,
-                        )
-                        yield {
-                            "id": completion_id,
-                            "object": "chat.completion.chunk",
-                            "created": created,
+                    attempts.append(
+                        {
+                            "provider": provider_name,
                             "model": model_id,
-                            "choices": [
-                                {"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}
-                            ],
-                            "petros": meta,
+                            "ok": False,
+                            "status": 429,
+                            "error_class": "keys_exhausted",
+                            "elapsed_ms": 0,
                         }
-                    delta: Dict[str, Any] = {}
-                    if event.content:
-                        delta["content"] = event.content
-                    if event.reasoning_content:
-                        delta["reasoning_content"] = event.reasoning_content
-                    if delta:
-                        yield {
-                            "id": completion_id,
-                            "object": "chat.completion.chunk",
-                            "created": created,
+                    )
+                    last_error = await self._key_limit_error(
+                        CompletionResult(
+                            provider_name,
+                            model_id,
+                            False,
+                            429,
+                            0,
+                            error="all API keys for this provider are rate limited",
+                            error_class="keys_exhausted",
+                        ),
+                        provider_name,
+                        provider,
+                    )
+                    break
+                emitted = False
+                usage = empty_usage()
+                usage_seen = False
+                finish_reason = ""
+                key_id = ""
+                attempt_started = time.perf_counter()
+                try:
+                    async for event in provider.stream(
+                        model=model_id,
+                        messages=messages,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        timeout=timeout or float(self.settings.request_timeout),
+                    ):
+                        if event.kind == "usage" and event.usage:
+                            usage = add_usage(usage, event.usage)
+                            usage_seen = True
+                            continue
+                        if event.kind == "done":
+                            finish_reason = event.finish_reason or finish_reason
+                            if event.key_id:
+                                key_id = event.key_id
+                            continue
+                        if event.kind != "delta":
+                            continue
+                        if not emitted:
+                            emitted = True
+                            meta = self._meta(
+                                request_id=request_id,
+                                requested_model=model,
+                                provider=provider_name,
+                                model=model_id,
+                                attempts=attempts + [{"provider": provider_name, "model": model_id}],
+                                cost_usd=0.0,
+                                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                                stream=True,
+                            )
+                            yield {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": model_id,
+                                "choices": [
+                                    {"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}
+                                ],
+                                "petros": meta,
+                            }
+                        delta: Dict[str, Any] = {}
+                        if event.content:
+                            delta["content"] = event.content
+                        if event.reasoning_content:
+                            delta["reasoning_content"] = event.reasoning_content
+                        if delta:
+                            yield {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": model_id,
+                                "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+                            }
+                    attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
+                    await self.quota.record(provider_name, _int(usage.get("total_tokens")))
+                    await self.keyring.record_use(provider_name, key_id)
+                    await self.health.record_success(provider_name, model_id, attempt_ms)
+                    attempts.append(
+                        {
+                            "provider": provider_name,
                             "model": model_id,
-                            "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+                            "ok": True,
+                            "status": 200,
+                            "error_class": "",
+                            "elapsed_ms": attempt_ms,
                         }
-                attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
-                await self.quota.record(provider_name, _int(usage.get("total_tokens")))
-                await self.health.record_success(provider_name, model_id, attempt_ms)
-                attempts.append(
-                    {
-                        "provider": provider_name,
-                        "model": model_id,
-                        "ok": True,
-                        "status": 200,
-                        "error_class": "",
-                        "elapsed_ms": attempt_ms,
-                    }
-                )
-                elapsed_ms = int((time.perf_counter() - started) * 1000)
-                cost = compute_cost(self.settings, provider_name, usage)
-                await self._record(
-                    request_id=request_id,
-                    api_key_id=api_key_id,
-                    requested_model=model,
-                    provider=provider_name,
-                    resolved_model=model_id,
-                    status_code=200,
-                    stream=True,
-                    success=True,
-                    usage=usage,
-                    cost_usd=cost,
-                    elapsed_ms=elapsed_ms,
-                    error_class="",
-                    attempts=attempts,
-                    usage_reported=usage_seen,
-                )
-                yield {
-                    "id": completion_id,
-                    "object": "chat.completion.chunk",
-                    "created": created,
-                    "model": model_id,
-                    "choices": [
-                        {"index": 0, "delta": {}, "finish_reason": finish_reason or "stop"}
-                    ],
-                }
-                if usage_seen and _int(usage.get("total_tokens")) > 0:
-                    yield {
-                        "id": completion_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model_id,
-                        "choices": [],
-                        "usage": openai_usage(usage),
-                    }
-                return
-            except ProviderCallError as exc:
-                attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
-                await self.quota.record(provider_name, _int(usage.get("total_tokens")))
-                attempts.append(
-                    {
-                        "provider": provider_name,
-                        "model": model_id,
-                        "ok": False,
-                        "status": exc.status,
-                        "error_class": exc.error_class,
-                        "elapsed_ms": attempt_ms,
-                    }
-                )
-                if exc.error_class and exc.error_class != "not_configured":
-                    await self.health.record_failure(
-                        provider_name,
-                        model_id,
-                        exc.error_class,
-                        exc.status,
-                        exc.message,
-                        exc.retry_after,
                     )
-                last_error = self._error_from(
-                    CompletionResult(
-                        provider_name,
-                        model_id,
-                        False,
-                        exc.status,
-                        attempt_ms,
-                        error=exc.message,
-                        error_class=exc.error_class,
-                    )
-                )
-                if emitted:
                     elapsed_ms = int((time.perf_counter() - started) * 1000)
                     cost = compute_cost(self.settings, provider_name, usage)
                     await self._record(
@@ -1108,20 +1162,125 @@ class ProviderPool:
                         requested_model=model,
                         provider=provider_name,
                         resolved_model=model_id,
-                        status_code=last_error.status_code,
+                        status_code=200,
                         stream=True,
-                        success=False,
+                        success=True,
                         usage=usage,
                         cost_usd=cost,
                         elapsed_ms=elapsed_ms,
-                        error_class=exc.error_class,
+                        error_class="",
                         attempts=attempts,
                         usage_reported=usage_seen,
                     )
-                    raise last_error from None
-                if exc.error_class in REQUEST_CLASSES:
+                    yield {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": model_id,
+                        "choices": [
+                            {"index": 0, "delta": {}, "finish_reason": finish_reason or "stop"}
+                        ],
+                    }
+                    if usage_seen and _int(usage.get("total_tokens")) > 0:
+                        yield {
+                            "id": completion_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": model_id,
+                            "choices": [],
+                            "usage": openai_usage(usage),
+                        }
+                    return
+                except ProviderCallError as exc:
+                    attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
+                    await self.quota.record(provider_name, _int(usage.get("total_tokens")))
+                    if exc.key_id:
+                        key_id = exc.key_id
+                        tried_keys.add(exc.key_id)
+                    if (
+                        not emitted
+                        and exc.error_class in KEY_LIMIT_CLASSES
+                        and exc.key_id
+                    ):
+                        cooldown = float(
+                            exc.retry_after or self.settings.key_cooldown_seconds
+                        )
+                        await self.keyring.mark_exhausted(
+                            provider_name, exc.key_id, cooldown, exc.error_class
+                        )
+                        next_id, _next_secret = await self.keyring.active_key(
+                            provider_name, provider.key
+                        )
+                        if next_id and next_id not in tried_keys:
+                            continue
+                    attempts.append(
+                        {
+                            "provider": provider_name,
+                            "model": model_id,
+                            "ok": False,
+                            "status": exc.status,
+                            "error_class": exc.error_class,
+                            "elapsed_ms": attempt_ms,
+                        }
+                    )
+                    key_limit_failure = (
+                        exc.error_class in KEY_LIMIT_CLASSES and bool(exc.key_id)
+                    ) or exc.error_class == "keys_exhausted"
+                    if (
+                        exc.error_class
+                        and exc.error_class != "not_configured"
+                        and not key_limit_failure
+                    ):
+                        await self.health.record_failure(
+                            provider_name,
+                            model_id,
+                            exc.error_class,
+                            exc.status,
+                            exc.message,
+                            exc.retry_after,
+                        )
+                    failure_result = CompletionResult(
+                        provider_name,
+                        model_id,
+                        False,
+                        exc.status,
+                        attempt_ms,
+                        error=exc.message,
+                        error_class=exc.error_class,
+                        retry_after=exc.retry_after,
+                        key_id=exc.key_id,
+                    )
+                    if key_limit_failure:
+                        last_error = await self._key_limit_error(
+                            failure_result, provider_name, provider
+                        )
+                    else:
+                        last_error = self._error_from(failure_result)
+                    if emitted:
+                        elapsed_ms = int((time.perf_counter() - started) * 1000)
+                        cost = compute_cost(self.settings, provider_name, usage)
+                        await self._record(
+                            request_id=request_id,
+                            api_key_id=api_key_id,
+                            requested_model=model,
+                            provider=provider_name,
+                            resolved_model=model_id,
+                            status_code=last_error.status_code,
+                            stream=True,
+                            success=False,
+                            usage=usage,
+                            cost_usd=cost,
+                            elapsed_ms=elapsed_ms,
+                            error_class=exc.error_class,
+                            attempts=attempts,
+                            usage_reported=usage_seen,
+                        )
+                        raise last_error from None
+                    if exc.error_class in REQUEST_CLASSES:
+                        stop_all = True
                     break
-                continue
+            if stop_all:
+                break
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         last_attempt = attempts[-1] if attempts else {}
         await self._record(
@@ -1144,6 +1303,7 @@ class ProviderPool:
 
     # -- operator views ---------------------------------------------------
     async def admin_health(self) -> Dict[str, Any]:
+        await self.keyring.refresh(force=True)
         state = await self.health.load()
         providers: List[Dict[str, Any]] = []
         for name in PROVIDER_NAMES:
@@ -1164,10 +1324,15 @@ class ProviderPool:
                         "last_success_at": entry.get("last_success_at") or "",
                     }
                 )
+            has_managed = self.keyring.has_keys(name)
             if not provider.configured:
                 key_source = "none"
             elif getattr(provider, "keyless", False):
                 key_source = "keyless"
+            elif provider.key and has_managed:
+                key_source = "env+panel"
+            elif has_managed:
+                key_source = "panel"
             else:
                 key_source = "env"
             providers.append(
