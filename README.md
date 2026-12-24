@@ -38,7 +38,7 @@ needs only this API.
   manager page for provider API keys. Add several keys per provider (stored
   encrypted at rest, only a masked prefix is shown). The pool uses the first
   usable key (panel keys first, then the environment key); when a key hits its
-  limit or is refused (HTTP 429/402/401/403) it rests for its Retry-After (or
+  limit or is refused (HTTP 429/402/403) it rests for its Retry-After (or
   `PETROS_KEY_COOLDOWN_SECONDS`) and the next key takes over immediately for
   the whole backend — the retry happens inside the same request before the
   first client byte, and all later requests use the new active key until the

@@ -57,7 +57,8 @@ QUOTA_TTL_S = 2 * 24 * 3600
 QUOTA_LIMITS_KEY = "quota_limits"
 # Upstream failures that mean the key itself hit its limit or was refused:
 # the pool switches to the next key in the ring for the whole backend.
-KEY_LIMIT_CLASSES = {"rate_limited", "balance", "auth", "forbidden"}
+# (A 401 auth failure stays a provider-level failure and opens its circuit.)
+KEY_LIMIT_CLASSES = {"rate_limited", "balance", "forbidden"}
 
 
 def utc_day(now: Optional[float] = None) -> str:
@@ -938,11 +939,7 @@ class ProviderPool:
             key_limit_failure = (
                 result.error_class in KEY_LIMIT_CLASSES and bool(result.key_id)
             ) or result.error_class == "keys_exhausted"
-            if (
-                result.error_class
-                and result.error_class != "not_configured"
-                and not key_limit_failure
-            ):
+            if result.error_class and result.error_class not in ("not_configured", "keys_exhausted"):
                 await self.health.record_failure(
                     provider_name,
                     model_id,
@@ -1226,11 +1223,7 @@ class ProviderPool:
                     key_limit_failure = (
                         exc.error_class in KEY_LIMIT_CLASSES and bool(exc.key_id)
                     ) or exc.error_class == "keys_exhausted"
-                    if (
-                        exc.error_class
-                        and exc.error_class != "not_configured"
-                        and not key_limit_failure
-                    ):
+                    if exc.error_class and exc.error_class not in ("not_configured", "keys_exhausted"):
                         await self.health.record_failure(
                             provider_name,
                             model_id,

@@ -185,7 +185,7 @@ directly with the same header:
 For every key-capable provider (`deepseek`, `nvidia`, `gemini`, `openrouter`,
 `pollinations`, `pollinations_gateway`, `freegateway`) the pool keeps an
 ordered ring: panel keys in the order added, then the environment key. The
-first usable key is used. When the upstream answers 429, 402, 401 or 403, the
+first usable key is used. When the upstream answers 429, 402 or 403, the
 key is marked exhausted until its cooldown ends (`Retry-After` when sent,
 otherwise `PETROS_KEY_COOLDOWN_SECONDS`), the next usable key is used for the
 same request (before the first client byte in streaming too), and all later

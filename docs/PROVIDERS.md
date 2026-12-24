@@ -44,11 +44,12 @@ encrypted at rest in the state store and listed by masked prefix only. The
 environment key (`PETROS_*_API_KEY`) remains the fallback after the panel keys.
 
 - Keys are tried in order; the first usable key answers.
-- On `429`, `402`, `401` or `403` the key is marked exhausted for its
+- On `429`, `402` or `403` the key is marked exhausted for its
   `Retry-After` (or `PETROS_KEY_COOLDOWN_SECONDS`) and the pool retries the same
   model with the next key in the same request. Later requests use the new
   active key across every Petros instance (shared state store), so one limited
-  key never stalls the backend.
+  key never stalls the backend. (A `401` auth failure is still a provider-level
+  error and opens the provider circuit as before.)
 - Rotating a key does not open the model circuit. If every key is resting, the
   provider is skipped (`keys_exhausted`) and becomes available again when the
   first key's cooldown ends (or immediately with **Reactivate** in `/ai-admin`).

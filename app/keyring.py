@@ -7,7 +7,7 @@ when configured), so every Petros instance sees the same key ring.
 For each provider the ring is ordered: managed keys in the order they were
 added, then the environment key (`PETROS_*_API_KEY`) as a fallback. The first
 usable key is used. When a call is rate-limited, out of balance or refused
-(HTTP 429/402/401/403), the pool calls `mark_exhausted()`, the key rests until
+(HTTP 429/402/403), the pool calls `mark_exhausted()`, the key rests until
 its cooldown ends (upstream Retry-After when sent, otherwise
 PETROS_KEY_COOLDOWN_SECONDS) and the next key is used for every request across
 the whole backend. Only a masked prefix of each key is ever returned.
