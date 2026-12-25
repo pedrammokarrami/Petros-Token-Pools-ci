@@ -37,6 +37,29 @@
   - after the cooldown the model is eligible again (half-open probe); a
     success resets failures and closes the circuit.
 
+## GrexLabs first-model router
+
+`petros-auto` first asks a keyless GrexLabs free model
+(`https://www.grexlabs.in/api/v1`, default model `deepseek/deepseek-v4:free`)
+to select the best currently eligible Petros model for the request:
+
+- The router call is the first API call of every `petros-auto` run. It receives
+  the allowed models (ids, providers, capabilities and registry notes) plus the
+  task signal (latest user text, image/video/audio flags, tools and tool names)
+  and a strict prompt forcing it to classify the task and choose the strongest
+  suitable model — never merely the first listed one — returning only
+  `{"model":"<exact id>","reason":"..."}`.
+- The selected model is moved to the front of the Petros candidate chain; the
+  normal provider order remains as failover if it fails.
+- Router failures, rate limits (e.g. GrexLabs 429), timeouts or invalid choices
+  fall back silently to the existing provider order; the response `petros.router`
+  object records the router provider/model, selected model, reason, elapsed time,
+  fallback flag and error class. Explicit (non-`petros-auto`) model requests
+  bypass the router and use their exact model.
+- Configuration: `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`,
+  `PETROS_ROUTER_MODEL`, optional `PETROS_ROUTER_API_KEY` (free `:free` models
+  are keyless), `PETROS_ROUTER_TIMEOUT` and `PETROS_ROUTER_MAX_TOKENS`.
+
 ## Provider key ring and automatic rotation
 
 Key-capable providers (`deepseek`, `nvidia`, `gemini`, `openrouter`,

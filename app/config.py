@@ -119,6 +119,14 @@ class Settings(BaseSettings):
     # How long a key that hit a limit rests when upstream sent no Retry-After.
     key_cooldown_seconds: float = 3600.0
 
+    # -- task router (GrexLabs keyless free model used first on petros-auto) --
+    router_enabled: bool = True
+    router_base: str = "https://www.grexlabs.in/api/v1"
+    router_model: str = "deepseek/deepseek-v4:free"
+    router_api_key: str = ""  # optional; :free models are keyless
+    router_timeout: float = 15.0
+    router_max_tokens: int = 256
+
     # -- routing ---------------------------------------------------------
     provider_order: str = (
         "freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,"

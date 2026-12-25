@@ -45,6 +45,7 @@ from .providers import (
     parse_usage,
 )
 from .store import StateStore
+from .router import GrexLabsRouter
 from .utils import now_iso, redact_secrets
 
 log = logging.getLogger(__name__)
@@ -575,6 +576,7 @@ class ProviderPool:
         self.ledger = UsageLedger(settings, store)
         self.quota = DailyQuota(settings, store)
         self.keyring = ProviderKeyRing(settings, store)
+        self.router = GrexLabsRouter(settings, client)
         self.providers = build_providers(settings, client)
         for provider in self.providers.values():
             provider.keyring = self.keyring
@@ -585,16 +587,23 @@ class ProviderPool:
 
     def model_catalog(self) -> List[Dict[str, Any]]:
         created = int(time.time())
+        auto_meta: Dict[str, Any] = {
+            "role": "auto-router",
+            "providers_configured": len(self.configured_providers()),
+        }
+        if self.router.enabled:
+            auto_meta["router"] = {
+                "provider": self.router.provider,
+                "model": self.router.model_name,
+                "mode": "first",
+            }
         items: List[Dict[str, Any]] = [
             {
                 "id": self.settings.default_model,
                 "object": "model",
                 "created": created,
                 "owned_by": "petros-token-pools",
-                "petros": {
-                    "role": "auto-router",
-                    "providers_configured": len(self.configured_providers()),
-                },
+                "petros": auto_meta,
             }
         ]
         seen_ids = {self.settings.default_model}
@@ -631,7 +640,37 @@ class ProviderPool:
                     known.setdefault(spec.model, provider_name)
         return known
 
-    async def plan(self, requested_model: str) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
+    def _router_choices(self, candidates: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+        specs: Dict[Tuple[str, str], ModelSpec] = {}
+        for candidate in candidates:
+            provider_name = candidate["provider"]
+            if provider_name not in self.providers:
+                continue
+            provider = self.providers[provider_name]
+            for spec in provider.models():
+                specs[(provider_name, spec.model)] = spec
+        choices: List[Dict[str, Any]] = []
+        for candidate in candidates:
+            provider_name = candidate["provider"]
+            provider = self.providers[provider_name]
+            spec = specs.get((provider_name, candidate["model"]))
+            choices.append(
+                {
+                    "provider": provider_name,
+                    "model": candidate["model"],
+                    "title": getattr(provider, "title", "") or "",
+                    "capabilities": dict(spec.capabilities) if spec else {},
+                    "registry": spec.registry_note if spec else "",
+                }
+            )
+        return choices
+
+    async def _plan_internal(
+        self,
+        requested_model: str,
+        messages: Optional[List[Dict[str, Any]]] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]], Optional[Dict[str, Any]]]:
         await self.keyring.refresh()
         model = (requested_model or self.settings.default_model).strip() or self.settings.default_model
         state = await self.health.load()
@@ -672,7 +711,34 @@ class ProviderPool:
                                 "error_class": str(entry.get("error_class") or ""),
                             }
                         )
-            return candidates[: max(1, int(self.settings.max_attempts))], skipped
+            max_attempts = max(1, int(self.settings.max_attempts))
+            router_meta: Optional[Dict[str, Any]] = None
+            if messages is not None and self.router.enabled and candidates:
+                decision = await self.router.select(
+                    candidates=self._router_choices(candidates),
+                    messages=messages,
+                    tools=tools,
+                    timeout=float(self.settings.router_timeout),
+                )
+                router_meta = decision.meta()
+                if decision.selected_model:
+                    selected = next(
+                        (
+                            candidate
+                            for candidate in candidates
+                            if candidate["model"] == decision.selected_model
+                            and (
+                                not decision.selected_provider
+                                or candidate["provider"] == decision.selected_provider
+                            )
+                        ),
+                        None,
+                    )
+                    if selected is not None:
+                        candidates = [selected] + [
+                            candidate for candidate in candidates if candidate is not selected
+                        ]
+            return candidates[:max_attempts], skipped, router_meta
         provider_name = self._known_models().get(model)
         if provider_name is None:
             raise PoolError(
@@ -710,7 +776,19 @@ class ProviderPool:
                 retry_after=seconds_until_utc_midnight(),
             )
         # An explicitly named model is attempted once, even when its circuit is open.
-        return [{"provider": provider_name, "model": model}], skipped
+        return [{"provider": provider_name, "model": model}], skipped, None
+
+    async def plan(self, requested_model: str) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
+        candidates, skipped, _router = await self._plan_internal(requested_model)
+        return candidates, skipped
+
+    async def plan_for_request(
+        self,
+        requested_model: str,
+        messages: Optional[List[Dict[str, Any]]] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]], Optional[Dict[str, Any]]]:
+        return await self._plan_internal(requested_model, messages, tools)
 
     def _no_candidates_error(self) -> PoolError:
         configured = any(provider.configured for provider in self.providers.values())
@@ -844,9 +922,10 @@ class ProviderPool:
         cost_usd: float,
         elapsed_ms: int,
         stream: bool,
+        router: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         failover_from = [f"{item['provider']}:{item['model']}" for item in attempts[:-1]]
-        return {
+        meta: Dict[str, Any] = {
             "request_id": request_id,
             "requested_model": requested_model,
             "provider": provider,
@@ -857,6 +936,9 @@ class ProviderPool:
             "elapsed_ms": int(elapsed_ms),
             "stream": bool(stream),
         }
+        if router is not None:
+            meta["router"] = router
+        return meta
 
     # -- non-streaming ----------------------------------------------------
     async def complete_chat(
@@ -874,7 +956,9 @@ class ProviderPool:
     ) -> Dict[str, Any]:
         started = time.perf_counter()
         model = (requested_model or self.settings.default_model).strip() or self.settings.default_model
-        candidates, _skipped = await self.plan(model)
+        candidates, _skipped, router_meta = await self.plan_for_request(
+            model, messages=messages, tools=tools
+        )
         if not candidates:
             raise self._no_candidates_error()
         attempts: List[Dict[str, Any]] = []
@@ -1023,6 +1107,7 @@ class ProviderPool:
                 cost_usd=cost,
                 elapsed_ms=elapsed_ms,
                 stream=False,
+                router=router_meta,
             ),
         }
 
@@ -1044,7 +1129,9 @@ class ProviderPool:
         model = (requested_model or self.settings.default_model).strip() or self.settings.default_model
         completion_id = "chatcmpl-" + uuid.uuid4().hex[:24]
         created = int(time.time())
-        candidates, _skipped = await self.plan(model)
+        candidates, _skipped, router_meta = await self.plan_for_request(
+            model, messages=messages, tools=tools
+        )
         if not candidates:
             raise self._no_candidates_error()
         attempts: List[Dict[str, Any]] = []
@@ -1123,6 +1210,7 @@ class ProviderPool:
                                 cost_usd=0.0,
                                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                                 stream=True,
+                                router=router_meta,
                             )
                             yield {
                                 "id": completion_id,

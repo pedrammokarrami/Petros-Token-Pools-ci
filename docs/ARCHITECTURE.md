@@ -11,7 +11,7 @@ FastAPI app (app/main.py)
   ├─ body validation → normalized messages / model / temperature / max_tokens
   ├─ optional Idempotency-Key replay (non-streaming)
   ├─ ProviderPool (app/pool.py)
-  │    ├─ plan: auto chain (provider order → daily quota → routes → eligible circuits) or exact model
+  │    ├─ plan: auto chain (GrexLabs first-model router → provider order → daily quota → routes → eligible circuits) or exact model
   │    ├─ OpenAICompatibleProvider.complete / .stream (app/providers.py, incl. keyless free sites)
   │    ├─ failover before the first client byte; SSE chunk relay
   │    ├─ DailyQuota: per-provider UTC-day request/token counters in the state store

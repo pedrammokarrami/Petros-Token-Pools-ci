@@ -190,6 +190,7 @@ All settings are environment variables (`PETROS_*`); see
 | `PETROS_FREE_GATEWAY_BASE`, `PETROS_FREE_GATEWAY_API_KEY` | Optional free OpenAI-compatible gateway (for example a local router on `http://127.0.0.1:18900/v1`) |
 | `PETROS_PROVIDER_DAILY_REQUESTS`, `PETROS_PROVIDER_DAILY_TOKENS` | Per-provider daily limits for the UTC day, `name=count` pairs (for example `pollinations=50,duckduckgo=200`). Exhausted providers are skipped and the next one answers |
 | `PETROS_REDIS_URL` | Persistent state; Compose provides a Redis service |
+| `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_API_KEY`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS` | GrexLabs first-model router for `petros-auto`: a keyless free GrexLabs model (`https://www.grexlabs.in/api/v1`, default `deepseek/deepseek-v4:free`) is prompted to pick the best eligible Petros model per task before routing; failures fall back to the provider order |
 | `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`: no-login routers first, keyed providers as fallbacks) |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | Per-API-key rate limit (0 = unlimited) |
 | `PETROS_*_USD_PER_1M` | Optional real token rates for the recorded cost (defaults 0.0 = free tier) |

@@ -28,7 +28,7 @@ OPENAI_PROVIDERS = (
     "pollinations_gateway",
     "freegateway",
 )
-KNOWN_PROVIDERS = OPENAI_PROVIDERS + ("duckduckgo", "aifreeforever", "aihorde")
+KNOWN_PROVIDERS = OPENAI_PROVIDERS + ("duckduckgo", "aifreeforever", "aihorde", "router")
 
 
 class StubState:
@@ -392,6 +392,7 @@ class StubUpstream:
         self.duckduckgo_base = self.url + "/duckduckgo"
         self.aifree_base = self.url + "/aifreeforever"
         self.aihorde_base = self.url + "/aihorde"
+        self.router_base = self.url + "/router"
         self.freegateway_base = self.url + "/freegateway"
 
     @property
