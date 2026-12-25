@@ -55,7 +55,7 @@ log = logging.getLogger(__name__)
 
 SERVICE_STARTED_AT = time.time()
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._-]{8,96}$")
-_ALLOWED_ROLES = {"system", "developer", "user", "assistant"}
+_ALLOWED_ROLES = {"system", "developer", "user", "assistant", "tool"}
 
 
 class ApiError(Exception):
@@ -312,15 +312,50 @@ def _normalize_messages(raw: Any, settings: Settings) -> List[Dict[str, Any]]:
             raise ApiError(
                 400,
                 "invalid_request",
-                f"messages[{index}].role must be system, developer, user or assistant.",
+                f"messages[{index}].role must be system, developer, user, assistant or tool.",
                 error_type="invalid_request_error",
                 param=f"messages[{index}].role",
             )
         if role == "developer":
             role = "system"
-        content = _content_value(item.get("content"), index)
+        raw_tool_calls = item.get("tool_calls")
+        tool_calls: Optional[List[Dict[str, Any]]] = None
+        if raw_tool_calls is not None:
+            if not isinstance(raw_tool_calls, list) or not all(
+                isinstance(call, dict) for call in raw_tool_calls
+            ):
+                raise ApiError(
+                    400,
+                    "invalid_request",
+                    f"messages[{index}].tool_calls must be an array of objects.",
+                    error_type="invalid_request_error",
+                    param=f"messages[{index}].tool_calls",
+                )
+            tool_calls = raw_tool_calls or None
+        raw_content = item.get("content")
+        if role == "assistant" and tool_calls and raw_content in (None, "", []):
+            content: Any = ""
+        else:
+            content = _content_value(raw_content, index)
         total_chars += _content_chars(content)
-        messages.append({"role": role, "content": content})
+        message: Dict[str, Any] = {"role": role, "content": content}
+        if tool_calls:
+            message["tool_calls"] = tool_calls
+        if role == "tool":
+            tool_call_id = item.get("tool_call_id")
+            if not isinstance(tool_call_id, str) or not tool_call_id.strip():
+                raise ApiError(
+                    400,
+                    "invalid_request",
+                    f"messages[{index}].tool_call_id is required for a tool message.",
+                    error_type="invalid_request_error",
+                    param=f"messages[{index}].tool_call_id",
+                )
+            message["tool_call_id"] = tool_call_id.strip()
+            name = item.get("name")
+            if isinstance(name, str) and name.strip():
+                message["name"] = name.strip()
+        messages.append(message)
     if total_chars > max(1, int(settings.max_input_chars)):
         raise ApiError(
             413,
@@ -380,12 +415,35 @@ def parse_chat_request(settings: Settings, payload: Any) -> Dict[str, Any]:
     n = payload.get("n", 1)
     if n not in (None, 1):
         raise ApiError(400, "invalid_request", "Only n=1 is supported.", error_type="invalid_request_error", param="n")
+    tools = payload.get("tools")
+    if tools is not None:
+        if not isinstance(tools, list) or not all(isinstance(item, dict) for item in tools):
+            raise ApiError(
+                400,
+                "invalid_request",
+                "'tools' must be an array of objects.",
+                error_type="invalid_request_error",
+                param="tools",
+            )
+        if not tools:
+            tools = None
+    tool_choice = payload.get("tool_choice")
+    if tool_choice is not None and not isinstance(tool_choice, (str, dict)):
+        raise ApiError(
+            400,
+            "invalid_request",
+            "'tool_choice' must be a string or an object.",
+            error_type="invalid_request_error",
+            param="tool_choice",
+        )
     return {
         "model": model,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": bool(stream),
+        "tools": tools,
+        "tool_choice": tool_choice,
     }
 
 
@@ -408,13 +466,18 @@ def _idempotency_key(request: Request) -> Optional[str]:
 
 
 def _fingerprint(parsed: Dict[str, Any]) -> str:
+    canonical_obj: Dict[str, Any] = {
+        "model": parsed["model"],
+        "messages": parsed["messages"],
+        "temperature": parsed["temperature"],
+        "max_tokens": parsed["max_tokens"],
+    }
+    if parsed.get("tools") is not None:
+        canonical_obj["tools"] = parsed["tools"]
+    if parsed.get("tool_choice") is not None:
+        canonical_obj["tool_choice"] = parsed["tool_choice"]
     canonical = json.dumps(
-        {
-            "model": parsed["model"],
-            "messages": parsed["messages"],
-            "temperature": parsed["temperature"],
-            "max_tokens": parsed["max_tokens"],
-        },
+        canonical_obj,
         sort_keys=True,
         ensure_ascii=False,
     )
@@ -697,6 +760,8 @@ def create_app() -> FastAPI:
                 max_tokens=parsed["max_tokens"],
                 request_id=request_id,
                 api_key_id=auth.key_id,
+                tools=parsed.get("tools"),
+                tool_choice=parsed.get("tool_choice"),
             )
             first_chunk = await generator.__anext__()
 
@@ -743,6 +808,8 @@ def create_app() -> FastAPI:
             max_tokens=parsed["max_tokens"],
             request_id=request_id,
             api_key_id=auth.key_id,
+            tools=parsed.get("tools"),
+            tool_choice=parsed.get("tool_choice"),
         )
         if idem_storage_key:
             await store.set_json(
@@ -1033,6 +1100,8 @@ def create_app() -> FastAPI:
             max_tokens=parsed["max_tokens"],
             request_id="req_" + uuid.uuid4().hex,
             api_key_id="admin",
+            tools=parsed.get("tools"),
+            tool_choice=parsed.get("tool_choice"),
         )
 
     return app

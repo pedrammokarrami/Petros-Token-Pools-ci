@@ -220,8 +220,9 @@ class _Handler(BaseHTTPRequestHandler):
                 prompt = str(item.get("content") or "")
                 break
         content = step.get("content")
+        tool_calls = step.get("tool_calls")
         if content is None:
-            content = f"stub-{provider}: {prompt}"
+            content = "" if tool_calls else f"stub-{provider}: {prompt}"
         usage = step.get("usage") or {
             "prompt_tokens": 12,
             "completion_tokens": 5,
@@ -230,6 +231,8 @@ class _Handler(BaseHTTPRequestHandler):
             "completion_tokens_details": {"reasoning_tokens": 0},
         }
         message: Dict[str, Any] = {"role": "assistant", "content": content}
+        if tool_calls is not None:
+            message["tool_calls"] = tool_calls
         if step.get("reasoning_content"):
             message["reasoning_content"] = step["reasoning_content"]
         self._send_json(
@@ -321,7 +324,9 @@ class _Handler(BaseHTTPRequestHandler):
             "created": 1766000000,
             "model": body.get("model"),
         }
-        pieces = step.get("pieces") or ["Hel", "lo"]
+        pieces = step.get("pieces")
+        if not isinstance(pieces, list):
+            pieces = ["Hel", "lo"]
         for piece in pieces:
             write(
                 {
@@ -329,12 +334,32 @@ class _Handler(BaseHTTPRequestHandler):
                     "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}],
                 }
             )
+        for tool_call in step.get("tool_call_deltas") or []:
+            write(
+                {
+                    **base,
+                    "choices": [
+                        {"index": 0, "delta": {"tool_calls": [tool_call]}, "finish_reason": None}
+                    ],
+                }
+            )
         if step.get("stream_error"):
             write({"error": {"message": str(step["stream_error"])}})
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
             return
-        write({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+        write(
+            {
+                **base,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {},
+                        "finish_reason": str(step.get("finish_reason") or "stop"),
+                    }
+                ],
+            }
+        )
         include_usage = bool(
             (body.get("stream_options") or {}).get("include_usage") or step.get("usage")
         )

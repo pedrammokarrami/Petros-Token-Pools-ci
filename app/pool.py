@@ -863,12 +863,14 @@ class ProviderPool:
         self,
         *,
         requested_model: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         temperature: Optional[float],
         max_tokens: int,
         request_id: str,
         api_key_id: str,
         timeout: Optional[float] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> Dict[str, Any]:
         started = time.perf_counter()
         model = (requested_model or self.settings.default_model).strip() or self.settings.default_model
@@ -907,6 +909,8 @@ class ProviderPool:
                     temperature=temperature,
                     max_tokens=max_tokens,
                     timeout=timeout or float(self.settings.request_timeout),
+                    tools=tools,
+                    tool_choice=tool_choice,
                 )
                 if result.key_id:
                     tried_keys.add(result.key_id)
@@ -994,6 +998,8 @@ class ProviderPool:
         message: Dict[str, Any] = {"role": "assistant", "content": winner.content}
         if winner.reasoning_content:
             message["reasoning_content"] = winner.reasoning_content
+        if winner.tool_calls:
+            message["tool_calls"] = winner.tool_calls
         return {
             "id": completion_id,
             "object": "chat.completion",
@@ -1003,7 +1009,7 @@ class ProviderPool:
                 {
                     "index": 0,
                     "message": message,
-                    "finish_reason": winner.finish_reason or "stop",
+                    "finish_reason": winner.finish_reason or ("tool_calls" if winner.tool_calls else "stop"),
                     "logprobs": None,
                 }
             ],
@@ -1025,12 +1031,14 @@ class ProviderPool:
         self,
         *,
         requested_model: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         temperature: Optional[float],
         max_tokens: int,
         request_id: str,
         api_key_id: str,
         timeout: Optional[float] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> AsyncIterator[Dict[str, Any]]:
         started = time.perf_counter()
         model = (requested_model or self.settings.default_model).strip() or self.settings.default_model
@@ -1090,6 +1098,8 @@ class ProviderPool:
                         temperature=temperature,
                         max_tokens=max_tokens,
                         timeout=timeout or float(self.settings.request_timeout),
+                        tools=tools,
+                        tool_choice=tool_choice,
                     ):
                         if event.kind == "usage" and event.usage:
                             usage = add_usage(usage, event.usage)
@@ -1129,6 +1139,8 @@ class ProviderPool:
                             delta["content"] = event.content
                         if event.reasoning_content:
                             delta["reasoning_content"] = event.reasoning_content
+                        if event.tool_calls:
+                            delta["tool_calls"] = event.tool_calls
                         if delta:
                             yield {
                                 "id": completion_id,

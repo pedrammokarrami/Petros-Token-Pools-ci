@@ -491,6 +491,7 @@ class CompletionResult:
     error_class: str = ""
     retry_after: Optional[int] = None
     key_id: str = ""
+    tool_calls: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_attempt(self) -> Dict[str, Any]:
         return {
@@ -528,6 +529,7 @@ class StreamEvent:
     kind: str  # "delta" | "usage" | "done"
     content: str = ""
     reasoning_content: str = ""
+    tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     finish_reason: str = ""
     usage: Optional[Dict[str, int]] = None
     key_id: str = ""
@@ -597,10 +599,12 @@ class OpenAICompatibleProvider:
         self,
         *,
         model: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         temperature: Optional[float],
         max_tokens: int,
         stream: bool,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "model": model,
@@ -610,6 +614,10 @@ class OpenAICompatibleProvider:
         }
         if temperature is not None:
             payload["temperature"] = float(temperature)
+        if tools:
+            payload["tools"] = tools
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
         if stream and self.send_stream_options():
             payload["stream_options"] = {"include_usage": True}
         payload.update(self.extra_payload())
@@ -619,10 +627,12 @@ class OpenAICompatibleProvider:
         self,
         *,
         model: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> CompletionResult:
         started = time.perf_counter()
         zero = {name: 0 for name in COUNTER_FIELDS}
@@ -649,6 +659,8 @@ class OpenAICompatibleProvider:
             temperature=temperature,
             max_tokens=max_tokens,
             stream=False,
+            tools=tools,
+            tool_choice=tool_choice,
         )
         limit = max(1.0, min(float(timeout), float(self.default_timeout)))
         try:
@@ -701,6 +713,7 @@ class OpenAICompatibleProvider:
         content = ""
         reasoning = ""
         finish_reason = ""
+        tool_calls: List[Dict[str, Any]] = []
         choices = data.get("choices") if isinstance(data.get("choices"), list) else []
         if choices and isinstance(choices[0], dict):
             choice = choices[0]
@@ -708,10 +721,13 @@ class OpenAICompatibleProvider:
             content = message_text(message.get("content"))
             reasoning = str(message.get("reasoning_content") or message.get("reasoning") or "")
             finish_reason = str(choice.get("finish_reason") or "")
+            raw_tool_calls = message.get("tool_calls")
+            if isinstance(raw_tool_calls, list):
+                tool_calls = [item for item in raw_tool_calls if isinstance(item, dict)]
         if response.status_code < 400 and error_obj is not None:
             error_text = upstream_error_text(data, "generation failed", 200)
             error_class = "generation_failed"
-        if not error_class and not content and not reasoning:
+        if not error_class and not content and not reasoning and not tool_calls:
             error_text = "the model returned an empty answer"
             error_class = "empty_response"
         ok = not error_class
@@ -729,16 +745,19 @@ class OpenAICompatibleProvider:
             error_class="" if ok else (error_class or "unknown"),
             retry_after=retry_after if not ok else None,
             key_id=key_id,
+            tool_calls=tool_calls,
         )
 
     async def stream(
         self,
         *,
         model: str,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> AsyncIterator[StreamEvent]:
         if not self.configured:
             raise ProviderCallError("not_configured", 0, "no_key")
@@ -752,6 +771,8 @@ class OpenAICompatibleProvider:
             temperature=temperature,
             max_tokens=max_tokens,
             stream=True,
+            tools=tools,
+            tool_choice=tool_choice,
         )
         limit = max(1.0, min(float(timeout), float(self.default_timeout)))
         request_timeout = httpx.Timeout(limit, connect=min(10.0, limit))
@@ -818,8 +839,19 @@ class OpenAICompatibleProvider:
                     content = message_text(delta.get("content")) if delta.get("content") is not None else ""
                     reasoning = str(delta.get("reasoning_content") or delta.get("reasoning") or "")
                     finish = str(choice.get("finish_reason") or "")
-                    if content or reasoning:
-                        yield StreamEvent(kind="delta", content=content, reasoning_content=reasoning)
+                    raw_tool_calls = delta.get("tool_calls")
+                    tool_calls = (
+                        [item for item in raw_tool_calls if isinstance(item, dict)]
+                        if isinstance(raw_tool_calls, list)
+                        else []
+                    )
+                    if content or reasoning or tool_calls:
+                        yield StreamEvent(
+                            kind="delta",
+                            content=content,
+                            reasoning_content=reasoning,
+                            tool_calls=tool_calls,
+                        )
                     if finish:
                         done_sent = True
                         yield StreamEvent(kind="done", finish_reason=finish, key_id=key_id)
@@ -1144,6 +1176,8 @@ class DuckDuckGoProvider(OpenAICompatibleProvider):
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> CompletionResult:
         started = time.perf_counter()
         zero = {name: 0 for name in COUNTER_FIELDS}
@@ -1283,6 +1317,8 @@ class DuckDuckGoProvider(OpenAICompatibleProvider):
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> AsyncIterator[StreamEvent]:
         async for event in buffered_stream(
             self,
@@ -1378,6 +1414,8 @@ class AIFreeForeverProvider(OpenAICompatibleProvider):
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> CompletionResult:
         started = time.perf_counter()
         zero = {name: 0 for name in COUNTER_FIELDS}
@@ -1494,6 +1532,8 @@ class AIFreeForeverProvider(OpenAICompatibleProvider):
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> AsyncIterator[StreamEvent]:
         async for event in buffered_stream(
             self,
@@ -1615,6 +1655,8 @@ class AIHordeProvider(OpenAICompatibleProvider):
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> CompletionResult:
         started = time.perf_counter()
         zero = {name: 0 for name in COUNTER_FIELDS}
@@ -1826,6 +1868,8 @@ class AIHordeProvider(OpenAICompatibleProvider):
         temperature: Optional[float],
         max_tokens: int,
         timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
     ) -> AsyncIterator[StreamEvent]:
         async for event in buffered_stream(
             self,
