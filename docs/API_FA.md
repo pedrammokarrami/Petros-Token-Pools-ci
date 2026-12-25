@@ -15,7 +15,7 @@
 | سلامت سرویس (عمومی) | `GET /health` |
 | پنل مدیریت | `https://aigameria.com/admin` |
 | مدیریت کلیدهای ارائه‌دهنده | `https://aigameria.com/ai-admin` |
-| صفحه‌ی اتصال ایجنت‌های سازگار با OpenAI (فارسی/انگلیسی) | `https://aigameria.com/connect` |
+| صفحه‌ی اتصال ایجنت‌های سازگار با OpenAI (فارسی/انگلیسی) | `https://aipetros.xyz/get-ai` (همین‌جا با alias مسیر `/connect`) |
 
 روی سرور خودتان کافی است Base URL را با آدرس همان سرور عوض کنید. همه مسیرهای `/v1` به‌جز مسیرهای کشف عمومی (`/v1`، `/v1/docs`، `/v1/openapi.json`) به کلید Bearer نیاز دارند:
 
@@ -65,7 +65,7 @@ curl -N -s "$BASE/v1/chat/completions" \
 | Method | Path | احراز هویت | کاربرد |
 |---|---|---|---|
 | `GET` | `/` | عمومی | برای مرورگرها (هدر `Accept` شامل `text/html`) صفحه‌ی اتصال و برای سایر کلاینت‌ها فهرست JSON سرویس (`api_base: /v1`) |
-| `GET` | `/connect` | عمومی | صفحه‌ی دوزبانه‌ی اتصال ایجنت‌های سازگار با OpenAI: نمایش API URL، کلید API (پس از ورود اپراتور یا وارد کردن دستی) و نمونه‌کدهای آماده |
+| `GET` | `/get-ai` | عمومی | صفحه‌ی دوزبانه‌ی اتصال ایجنت‌های سازگار با OpenAI: نمایش API URL، کلید API (پس از ورود اپراتور یا وارد کردن دستی) و نمونه‌کدهای آماده (alias: `/connect`) |
 | `GET` | `/v1` | عمومی | فهرست سرویس API و لینک‌ها |
 | `GET` | `/v1/docs` · `/v1/openapi.json` | عمومی | مستندات Swagger و OpenAPI |
 | `GET` | `/health` | عمومی | سلامت سرویس، وضعیت Redis، شمارش خلاصه ارائه‌دهنده‌ها |
@@ -381,7 +381,7 @@ freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,d
 
 - `GET /admin` — پنل مدیریت (کلید اپراتور را در صفحه می‌گیرد و به‌صورت هدر می‌فرستد)
 - `GET /ai-admin` — صفحه‌ی مدیریت کلیدهای ارائه‌دهنده؛ alias مسیرهای provider-keys آن `/ai-admin/api/provider-keys...` است
-- `GET /connect` — صفحه‌ی دوزبانه‌ی اتصال؛ داده‌های اتصال را از `GET /admin/connect` می‌خواند و هیچ رازی در HTML صفحه نیست
+- `GET /get-ai` — صفحه‌ی دوزبانه‌ی اتصال (alias: `/connect`)؛ داده‌های اتصال را از `GET /admin/connect` می‌خواند و هیچ رازی در HTML صفحه نیست
 
 | Method | Path | کاربرد |
 |---|---|---|

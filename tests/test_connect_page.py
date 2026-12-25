@@ -9,7 +9,7 @@ from conftest import ADMIN, API_KEY
 
 def test_connect_page_is_served_bilingual_and_secret_free(stub: Any, api: Any) -> None:
     with api.open() as client:
-        for path in ("/connect", "/connect/"):
+        for path in ("/get-ai", "/get-ai/", "/connect", "/connect/"):
             response = client.get(path)
             assert response.status_code == 200, response.text
             assert response.headers["content-type"].startswith("text/html")
@@ -36,7 +36,7 @@ def test_root_serves_the_connect_page_to_browsers_and_json_to_api_clients(stub: 
         assert api_client.status_code == 200
         body = api_client.json()
         assert body["api_base"] == "/v1"
-        assert body["connect"] == "/connect"
+        assert body["connect"] == "/get-ai"
         assert "accept" in api_client.headers.get("vary", "").lower()
 
 
@@ -85,5 +85,6 @@ def test_admin_connect_lists_managed_key_metadata_only(stub: Any, api: Any) -> N
 def test_connect_routes_stay_out_of_the_public_openapi_schema(stub: Any, api: Any) -> None:
     with api.open() as client:
         schema = client.get("/v1/openapi.json").json()
+        assert "/get-ai" not in schema["paths"]
         assert "/connect" not in schema["paths"]
         assert "/admin/connect" not in schema["paths"]

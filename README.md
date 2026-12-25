@@ -26,11 +26,11 @@ needs only this API.
   to OpenAI-compatible providers), model selection, `temperature`, `max_tokens`,
   exact usage metadata, standard HTTP status codes and OpenAI-shaped error
   bodies.
-- **Bilingual connection page**: `GET /connect` (also served at `/` to browsers)
-  is a simple English/Persian page that shows the API URL, the API key — revealed
-  with the admin token or pasted by hand — and copyable setup snippets for
-  OpenAI-compatible agents (cURL, Python, JavaScript, environment variables and
-  OpenCode), plus a connection test against `/v1/models`.
+- **Bilingual connection page**: `GET /get-ai` (alias `/connect`; also served at
+  `/` to browsers) is a simple English/Persian page that shows the API URL, the
+  API key — revealed with the admin token or pasted by hand — and copyable setup
+  snippets for OpenAI-compatible agents (cURL, Python, JavaScript, environment
+  variables and OpenCode), plus a connection test against `/v1/models`.
 - **Management panel**: open `/admin` in a browser and sign in with
   `PETROS_ADMIN_TOKEN`. It shows the live dashboard (requests, errors, tokens,
   cost, provider mix and readiness), every provider's circuits, models and
@@ -165,7 +165,7 @@ operator endpoint `GET /admin/health`.
 | GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
 | GET | `/admin` | public shell (token in page) | Management panel UI |
 | GET | `/ai-admin` | public shell (token in page) | Dedicated AI API key manager (add provider keys, see rotation) |
-| GET | `/connect` | public shell (key or token in page) | Bilingual (English/Persian) connection page: API URL, API key, agent setup snippets |
+| GET | `/get-ai` (alias `/connect`) | public shell (key or token in page) | Bilingual (English/Persian) connection page: API URL, API key, agent setup snippets |
 | GET | `/admin/provider-keys` · POST `/admin/provider-keys` · DELETE `/admin/provider-keys/{provider}/{id}` · POST `/admin/provider-keys/{provider}/{id}/reset` | `X-Admin-Token` | Provider key ring (encrypted at rest; alias `/ai-admin/api/provider-keys…`) |
 | GET | `/admin/usage` | `X-Admin-Token` | Exact usage, cost and recent requests (operator) |
 | GET | `/admin/health` | `X-Admin-Token` | Providers, keys configured, circuits, daily quotas (operator) |
@@ -174,7 +174,7 @@ operator endpoint `GET /admin/health`.
 | GET | `/admin/quotas` · PUT `/admin/quotas` | `X-Admin-Token` | Runtime daily request/token quota overrides |
 | POST | `/admin/circuits/reset` | `X-Admin-Token` | Close open circuits (one provider or all) |
 | POST | `/admin/chat` | `X-Admin-Token` | Test playground completion through the pool |
-| GET | `/` | public | JSON service index (browsers get the `/connect` page instead) |
+| GET | `/` | public | JSON service index (browsers get the `/get-ai` page instead) |
 
 Full request/response shapes, parameters and error codes: [`docs/API.md`](./docs/API.md).
 

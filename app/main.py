@@ -6,7 +6,8 @@ Endpoints:
   GET  /health                (public liveness, sanitized)
   GET  /admin                 (management panel UI)
   GET  /ai-admin              (dedicated AI API key manager page)
-  GET  /connect               (bilingual connection page for OpenAI-compatible agents)
+  GET  /get-ai                (bilingual connection page for OpenAI-compatible agents)
+  GET  /connect               (alias of /get-ai)
   GET  /admin/connect         (operator: connection details incl. the API key)
   GET  /admin/usage           (operator, X-Admin-Token)
   GET  /admin/health          (operator, X-Admin-Token)
@@ -656,11 +657,13 @@ def create_app() -> FastAPI:
                 "api_base": "/v1",
                 "docs": "/v1/docs" if settings.docs_enabled else None,
                 "health": "/health",
-                "connect": "/connect",
+                "connect": "/get-ai",
             },
             headers={"Vary": "Accept"},
         )
 
+    @app.get("/get-ai", include_in_schema=False)
+    @app.get("/get-ai/", include_in_schema=False)
     @app.get("/connect", include_in_schema=False)
     @app.get("/connect/", include_in_schema=False)
     async def connect_page() -> HTMLResponse:

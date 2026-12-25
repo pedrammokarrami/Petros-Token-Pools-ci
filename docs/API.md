@@ -13,9 +13,11 @@ Public discovery routes (no key): `GET /v1` (service index), `GET /v1/docs`
 to `/v1`). Create or revoke customer keys in the operator panel at `/admin`
 (API keys section) or with `POST /admin/keys`.
 
-The bilingual connection page (English and Persian) is served at `GET /connect`,
-and at `GET /` for browsers (any request whose `Accept` header includes
-`text/html`; other clients still receive the JSON service index). It shows the
+The bilingual connection page (English and Persian) is served at `GET /get-ai`
+(and its alias `GET /connect`), and at `GET /` for browsers (any request whose
+`Accept` header includes `text/html`; other clients still receive the JSON
+service index). On the Aigameria server it is deployed at
+`https://aipetros.xyz/get-ai`. It shows the
 API URL, the API key — revealed after the operator signs in with the admin token,
 or pasted by hand — and ready-to-copy setup snippets for OpenAI-compatible
 agents (cURL, Python, JavaScript, environment variables and OpenCode). The page
