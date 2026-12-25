@@ -6,6 +6,8 @@ Endpoints:
   GET  /health                (public liveness, sanitized)
   GET  /admin                 (management panel UI)
   GET  /ai-admin              (dedicated AI API key manager page)
+  GET  /connect               (bilingual connection page for OpenAI-compatible agents)
+  GET  /admin/connect         (operator: connection details incl. the API key)
   GET  /admin/usage           (operator, X-Admin-Token)
   GET  /admin/health          (operator, X-Admin-Token)
   GET  /admin/keys            (operator: managed API keys)
@@ -627,16 +629,42 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     # -- public API --------------------------------------------------------
+    connect_html_path = Path(__file__).with_name("connect.html")
+
+    def connect_page_html() -> HTMLResponse:
+        try:
+            html = connect_html_path.read_text(encoding="utf-8")
+        except OSError:
+            html = (
+                "<!doctype html><meta charset='utf-8'><title>Petros Token Pools</title>"
+                "<body style='font-family:system-ui;background:#080c16;color:#e6edf7;padding:40px'>"
+                "<h1>Petros Token Pools</h1><p>The connection page file is missing.</p></body>"
+            )
+        return HTMLResponse(
+            content=html, headers={"Cache-Control": "no-store", "Vary": "Accept"}
+        )
+
     @app.get("/")
-    async def root(request: Request) -> Dict[str, Any]:
+    async def root(request: Request):
+        if "text/html" in (request.headers.get("accept") or "").lower():
+            return connect_page_html()
         settings = _settings_of(request)
-        return {
-            "service": settings.service_name,
-            "version": __version__,
-            "api_base": "/v1",
-            "docs": "/v1/docs" if settings.docs_enabled else None,
-            "health": "/health",
-        }
+        return JSONResponse(
+            content={
+                "service": settings.service_name,
+                "version": __version__,
+                "api_base": "/v1",
+                "docs": "/v1/docs" if settings.docs_enabled else None,
+                "health": "/health",
+                "connect": "/connect",
+            },
+            headers={"Vary": "Accept"},
+        )
+
+    @app.get("/connect", include_in_schema=False)
+    @app.get("/connect/", include_in_schema=False)
+    async def connect_page() -> HTMLResponse:
+        return connect_page_html()
 
     @app.get("/v1")
     async def v1_index(request: Request) -> Dict[str, Any]:
@@ -835,6 +863,30 @@ def create_app() -> FastAPI:
         snapshot = await pool.admin_health()
         snapshot["redis"] = "ok" if store.redis_ok else "unavailable"
         return snapshot
+
+    @app.get("/admin/connect")
+    async def admin_connect(request: Request, _admin: None = Depends(require_admin)) -> Dict[str, Any]:
+        """Connection details for the operator: base path, env API key and models."""
+        settings = _settings_of(request)
+        pool: ProviderPool = request.app.state.pool
+        store: StateStore = request.app.state.store
+        await pool.keyring.refresh()
+        env_keys = settings.api_key_list
+        managed = await KeyManager(settings, store).list()
+        models = [
+            str(item.get("id"))
+            for item in pool.model_catalog()
+            if isinstance(item, dict) and item.get("id")
+        ]
+        return {
+            "ok": True,
+            "api_base": "/v1",
+            "api_key": env_keys[0] if env_keys else "",
+            "env_key_count": len(env_keys),
+            "managed_keys": managed,
+            "default_model": settings.default_model,
+            "models": models,
+        }
 
     # -- management panel (static shell + operator endpoints) --------------
     admin_html_path = Path(__file__).with_name("admin.html")

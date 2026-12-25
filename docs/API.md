@@ -13,6 +13,14 @@ Public discovery routes (no key): `GET /v1` (service index), `GET /v1/docs`
 to `/v1`). Create or revoke customer keys in the operator panel at `/admin`
 (API keys section) or with `POST /admin/keys`.
 
+The bilingual connection page (English and Persian) is served at `GET /connect`,
+and at `GET /` for browsers (any request whose `Accept` header includes
+`text/html`; other clients still receive the JSON service index). It shows the
+API URL, the API key — revealed after the operator signs in with the admin token,
+or pasted by hand — and ready-to-copy setup snippets for OpenAI-compatible
+agents (cURL, Python, JavaScript, environment variables and OpenCode). The page
+holds no secret in its HTML; it reads the details from `GET /admin/connect`.
+
 The `/v1` API answers browser calls (CORS): by default every origin is allowed
 without cookies (`PETROS_CORS_ORIGINS=*`); set a comma-separated origin list to
 restrict it. Allowed methods are `GET`, `POST`, `OPTIONS` and the preflight
@@ -180,6 +188,7 @@ directly with the same header:
 |---|---|---|
 | GET | `/admin/usage` | Exact usage, cost, per-provider/model counters and recent requests |
 | GET | `/admin/health` | Providers, key source (`env`, `panel`, `env+panel`, `keyless`), circuits, models and daily quota counters |
+| GET | `/admin/connect` | Connection details for the `/connect` page: `api_base`, `api_key` (the first key of `PETROS_API_KEYS`, or `""`), `env_key_count`, managed key metadata and model ids |
 | GET | `/admin/provider-keys` | Provider key ring: every provider's masked keys (prefix only), states (`active`, `standby`, `exhausted`, `disabled`), active key id, cooldown seconds |
 | POST | `/admin/provider-keys` | `{"provider":"deepseek","label":"Key 1","key":"sk-…"}` → `201 {record}`; the key is encrypted at rest and never returned again (only `prefix`) |
 | DELETE | `/admin/provider-keys/{provider}/{id}` | Remove a panel key (the `env` key comes from `.env` and returns `400`) |
