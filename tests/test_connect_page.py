@@ -29,7 +29,7 @@ def test_root_serves_the_connect_page_to_browsers_and_json_to_api_clients(stub: 
         browser = client.get("/", headers={"Accept": "text/html,application/xhtml+xml"})
         assert browser.status_code == 200
         assert browser.headers["content-type"].startswith("text/html")
-        assert "text/html" in browser.headers.get("vary", "")
+        assert "accept" in browser.headers.get("vary", "").lower()
         assert "Petros Token Pools" in browser.text
 
         api_client = client.get("/")
@@ -37,7 +37,7 @@ def test_root_serves_the_connect_page_to_browsers_and_json_to_api_clients(stub: 
         body = api_client.json()
         assert body["api_base"] == "/v1"
         assert body["connect"] == "/connect"
-        assert "text/html" in api_client.headers.get("vary", "")
+        assert "accept" in api_client.headers.get("vary", "").lower()
 
 
 def test_admin_connect_requires_admin_token_and_returns_connection_details(stub: Any, api: Any) -> None:
