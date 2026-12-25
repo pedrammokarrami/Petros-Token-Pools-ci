@@ -4,7 +4,8 @@ It listens on 127.0.0.1 (real HTTP sockets, no external network) and answers
 like every provider protocol the pool speaks: OpenAI-compatible chat
 completions under a per-provider path prefix (nvidia, deepseek, gemini,
 openrouter, pollinations, pollinations_gateway, freegateway), the DuckDuckGo
-x-vqd handshake and chat stream, and the AIFreeForever question endpoint. Each
+x-vqd handshake and chat stream, the AIFreeForever question endpoint and the
+AI Horde async submit + status poll. Each
 test queues the exact response it wants; nothing here is a live provider
 claim — the live tests are scripts/live_acceptance.py.
 """
@@ -27,7 +28,7 @@ OPENAI_PROVIDERS = (
     "pollinations_gateway",
     "freegateway",
 )
-KNOWN_PROVIDERS = OPENAI_PROVIDERS + ("duckduckgo", "aifreeforever")
+KNOWN_PROVIDERS = OPENAI_PROVIDERS + ("duckduckgo", "aifreeforever", "aihorde")
 
 
 class StubState:
@@ -138,6 +139,37 @@ class _Handler(BaseHTTPRequestHandler):
             self.state.record("duckduckgo", parsed.path, headers, parse_qs(parsed.query), method="GET")
             self._send_text(200, '<html><body><script>vqd="vqd-stub-html"</script></body></html>', "text/html")
             return
+        if provider == "aihorde" and "/generate/text/status/" in parsed.path:
+            self.state.record("aihorde", parsed.path, headers, {}, method="GET")
+            step = self.state.next_step("aihorde")
+            mode = str(step.get("mode") or "ok")
+            if mode == "error":
+                self._send_json(
+                    int(step.get("status", 500)),
+                    {"error": {"message": str(step.get("message") or "aihorde status failure")}},
+                )
+                return
+            if step.get("faulted"):
+                self._send_json(
+                    200,
+                    {
+                        "done": True,
+                        "faulted": True,
+                        "message": str(step.get("message") or "aihorde generation faulted"),
+                    },
+                )
+                return
+            self._send_json(
+                200,
+                {
+                    "done": True,
+                    "faulted": False,
+                    "generations": [
+                        {"text": str(step.get("content") or "stub-aihorde answer")}
+                    ],
+                },
+            )
+            return
         self.state.record(provider, parsed.path, headers, {}, method="GET")
         self._send_json(404, {"error": {"message": "not found"}})
 
@@ -160,6 +192,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if provider == "aifreeforever" and parsed.path.endswith("/api/generate-ai-answer-openrouter"):
             self._aifree_chat(step, body)
+            return
+        if provider == "aihorde" and parsed.path.endswith("/generate/text/async"):
+            self._aihorde_async(step)
             return
         mode = str(step.get("mode") or "ok")
         if mode == "timeout":
@@ -213,6 +248,17 @@ class _Handler(BaseHTTPRequestHandler):
                 "usage": usage,
             },
         )
+
+    def _aihorde_async(self, step: Dict[str, Any]) -> None:
+        mode = str(step.get("mode") or "ok")
+        if mode == "error":
+            status = int(step.get("status", 500))
+            self._send_json(
+                status,
+                {"error": {"message": str(step.get("message") or "aihorde failure")}},
+            )
+            return
+        self._send_json(202, {"id": str(step.get("job_id") or "job-stub-1")})
 
     def _duckduckgo_chat(self, step: Dict[str, Any], headers: Dict[str, str]) -> None:
         mode = str(step.get("mode") or "ok")
@@ -320,6 +366,7 @@ class StubUpstream:
         self.pollinations_gateway_base = self.url + "/pollinations_gateway"
         self.duckduckgo_base = self.url + "/duckduckgo"
         self.aifree_base = self.url + "/aifreeforever"
+        self.aihorde_base = self.url + "/aihorde"
         self.freegateway_base = self.url + "/freegateway"
 
     @property

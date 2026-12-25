@@ -44,9 +44,10 @@ needs only this API.
   first client byte, and all later requests use the new active key until the
   resting key becomes usable again.
 - **Provider pool** (`app/providers.py`, `app/pool.py`): DeepSeek, NVIDIA,
-  Google Gemini and OpenRouter plus keyless free sites (Pollinations classic,
-  DuckDuckGo AI Chat, AIFreeForever), the keyed Pollinations gateway and an
-  optional free OpenAI-compatible gateway, all behind one interface. Automatic
+  Google Gemini and OpenRouter plus keyless free sites and routers (Pollinations
+  classic, DuckDuckGo AI Chat, AI Horde, AIFreeForever), the keyed Pollinations
+  gateway and an optional free OpenAI-compatible gateway, all behind one
+  interface. Automatic
   provider selection on `petros-auto`, real failover before the first byte,
   per-model circuit breakers with cooldown and recovery (honoring upstream
   `Retry-After`), per-provider daily request/token quotas that skip an
@@ -142,7 +143,7 @@ Raw `fetch`, cURL and Python `httpx` examples are in
   (`deepseek-flash` by default), the Gemini and OpenRouter models when their
   keys are set, and the keyless free sites that are enabled
   (`openai-fast` on Pollinations, `gpt-4o-mini` on DuckDuckGo AI Chat,
-  `gpt-6-3-astra` on AIFreeForever).
+  `aihorde-auto` on AI Horde, `gpt-6-3-astra` on AIFreeForever).
 
 No provider or model is marked verified without a real call. Live health is
 tracked per request and per model (circuit state) and shown only on the
@@ -184,12 +185,12 @@ All settings are environment variables (`PETROS_*`); see
 | `PETROS_SECRET_KEY` | Optional encryption secret for provider keys added in `/ai-admin` (empty derives it from `PETROS_ADMIN_TOKEN`; keep it stable) |
 | `PETROS_KEY_COOLDOWN_SECONDS` | How long a key that hit its limit rests when the upstream sent no `Retry-After` (default 3600); the next key is used meanwhile |
 | `PETROS_PUBLISH_PORT` | Host port Compose publishes on `127.0.0.1` (default 8080; use 8097 on the Aigameria server where 8080 is the coach) |
-| `PETROS_POLLINATIONS_ENABLED`, `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_AIFREE_ENABLED` | Keyless free sites (no provider key). Pollinations and DuckDuckGo are on by default; AIFreeForever is off by default |
+| `PETROS_POLLINATIONS_ENABLED`, `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_AIHORDE_ENABLED`, `PETROS_AIFREE_ENABLED` | Keyless free sites and routers (no provider key). Pollinations, DuckDuckGo and AI Horde are on by default; AIFreeForever is off by default |
 | `PETROS_POLLINATIONS_TOKEN` | Optional free token: unlocks the Pollinations gateway (`pollinations_gateway`) |
 | `PETROS_FREE_GATEWAY_BASE`, `PETROS_FREE_GATEWAY_API_KEY` | Optional free OpenAI-compatible gateway (for example a local router on `http://127.0.0.1:18900/v1`) |
 | `PETROS_PROVIDER_DAILY_REQUESTS`, `PETROS_PROVIDER_DAILY_TOKENS` | Per-provider daily limits for the UTC day, `name=count` pairs (for example `pollinations=50,duckduckgo=200`). Exhausted providers are skipped and the next one answers |
 | `PETROS_REDIS_URL` | Persistent state; Compose provides a Redis service |
-| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `deepseek,nvidia,gemini,openrouter,pollinations,pollinations_gateway,duckduckgo,aifreeforever,freegateway`) |
+| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`: no-login routers first, keyed providers as fallbacks) |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | Per-API-key rate limit (0 = unlimited) |
 | `PETROS_*_USD_PER_1M` | Optional real token rates for the recorded cost (defaults 0.0 = free tier) |
 

@@ -93,6 +93,15 @@ class Settings(BaseSettings):
     aifree_base: str = "https://aifreeforever.com"
     aifree_model: str = "gpt-6-3-astra"
     aifree_timeout: float = 90.0
+    # AI Horde text generation: keyless anonymous router (documented anonymous
+    # key "0000000000"), async submit then poll.
+    aihorde_enabled: bool = True
+    aihorde_base: str = "https://aihorde.net/api/v2"
+    aihorde_api_key: str = "0000000000"
+    aihorde_model: str = "aihorde-auto"
+    aihorde_timeout: float = 120.0
+    aihorde_poll_interval: float = 2.0
+    aihorde_max_context: int = 4096
 
     # -- per-provider daily free-tier quotas (UTC day, 0 = unlimited) -----
     # Comma separated name=count pairs, for example:
@@ -112,8 +121,8 @@ class Settings(BaseSettings):
 
     # -- routing ---------------------------------------------------------
     provider_order: str = (
-        "deepseek,nvidia,gemini,openrouter,pollinations,pollinations_gateway,"
-        "duckduckgo,aifreeforever,freegateway"
+        "freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,"
+        "aifreeforever,deepseek,nvidia,gemini,openrouter"
     )
     default_model: str = "petros-auto"
     default_max_tokens: int = 1024
@@ -150,6 +159,8 @@ class Settings(BaseSettings):
     duckduckgo_output_usd_per_1m: float = 0.0
     aifreeforever_input_usd_per_1m: float = 0.0
     aifreeforever_output_usd_per_1m: float = 0.0
+    aihorde_input_usd_per_1m: float = 0.0
+    aihorde_output_usd_per_1m: float = 0.0
     freegateway_input_usd_per_1m: float = 0.0
     freegateway_output_usd_per_1m: float = 0.0
 

@@ -353,6 +353,74 @@ def test_upstream_retry_after_sets_the_rate_limit_cooldown(stub: Any, api: Any) 
         assert model["circuit_open_until"] > time.time() + 250
 
 
+def test_aihorde_keyless_async_poll_and_buffered_stream(stub: Any, api: Any) -> None:
+    with api.open(
+        **KEYLESS_ENV,
+        PETROS_PROVIDER_ORDER="aihorde",
+        PETROS_AIHORDE_ENABLED="true",
+    ) as client:
+        stub.queue("aihorde", {"job_id": "job-stub-1"}, {"content": "horde answer"})
+        response = _chat(client)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["provider"] == "aihorde"
+        assert body["model"] == "aihorde-auto"
+        assert body["choices"][0]["message"]["content"] == "horde answer"
+        assert [item["method"] for item in stub.requests] == ["POST", "GET"]
+        submit, poll = stub.requests
+        assert submit["path"] == "/aihorde/generate/text/async"
+        assert submit["authorization"] == ""
+        assert submit["headers"]["apikey"] == "0000000000"
+        assert submit["headers"]["client-agent"].startswith("aigameria-petros")
+        assert "hi" in submit["body"]["prompt"]
+        assert submit["body"]["prompt"].endswith("Assistant:")
+        assert submit["body"]["params"]["max_length"] == 32
+        assert "models" not in submit["body"]
+        assert poll["path"] == "/aihorde/generate/text/status/job-stub-1"
+        ids = [item["id"] for item in client.get("/v1/models", headers=AUTH).json()["data"]]
+        assert "aihorde-auto" in ids
+
+        stub.queue("aihorde", {"job_id": "job-stub-2"}, {"content": "horde stream"})
+        stream = _chat(client, stream=True)
+        assert stream.status_code == 200, stream.text
+        events, done = _sse_events(stream.text)
+        assert done is True
+        contents = "".join(
+            event["choices"][0]["delta"].get("content", "")
+            for event in events
+            if event.get("choices") and isinstance(event["choices"][0].get("delta"), dict)
+        )
+        assert contents == "horde stream"
+        admin = client.get("/admin/usage", headers=ADMIN).json()
+        recent = admin["recent"][-1]
+        assert recent["provider"] == "aihorde"
+        assert recent["usage_reported"] is False
+
+
+def test_aihorde_model_selection_faulted_and_failure(stub: Any, api: Any) -> None:
+    with api.open(
+        **KEYLESS_ENV,
+        PETROS_PROVIDER_ORDER="aihorde",
+        PETROS_AIHORDE_ENABLED="true",
+        PETROS_AIHORDE_MODEL="some/open-model",
+    ) as client:
+        stub.queue("aihorde", {"job_id": "job-stub-1"}, {"content": "selected answer"})
+        response = _chat(client, model="some/open-model")
+        assert response.status_code == 200, response.text
+        assert response.json()["choices"][0]["message"]["content"] == "selected answer"
+        submit = [item for item in stub.requests if item["method"] == "POST"][-1]
+        assert submit["body"]["models"] == ["some/open-model"]
+
+        stub.queue("aihorde", {"job_id": "job-stub-2"}, {"faulted": True, "message": "worker faulted"})
+        faulted = _chat(client)
+        assert faulted.status_code == 502, faulted.text
+        assert faulted.json()["error"]["code"] == "upstream_error"
+
+        stub.queue("aihorde", {"mode": "error", "status": 500, "message": "horde down"})
+        down = _chat(client)
+        assert down.status_code == 502, down.text
+
+
 def test_one_petros_key_daily_free_scenario_across_sites(stub: Any, api: Any) -> None:
     """One valid customer key, one day, several free sites with per-site quotas."""
     with api.open(

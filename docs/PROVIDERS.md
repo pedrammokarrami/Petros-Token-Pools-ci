@@ -4,10 +4,12 @@
 
 - `petros-auto` (default model) builds a candidate chain from
   `PETROS_PROVIDER_ORDER` (default
-  `deepseek,nvidia,gemini,openrouter,pollinations,pollinations_gateway,duckduckgo,aifreeforever,freegateway`):
+  `freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`):
   each configured provider contributes its routing models in its own preference
   order (NVIDIA: verified models with visible text first, then by measured
-  latency; Gemini: the configured model list in order). Models whose circuit is
+  latency; Gemini: the configured model list in order). No-login/free routers
+  come first (best configured free router first), keyed providers follow as
+  fallbacks. Models whose circuit is
   open are skipped, and so is any provider whose daily quota is used up.
   The chain is capped at `PETROS_MAX_ATTEMPTS`.
 - A concrete model id from `GET /v1/models` is attempted once with its own
@@ -88,14 +90,15 @@ visible per provider under `daily_quota` in `GET /admin/health`.
 | `pollinations_gateway` | `PETROS_POLLINATIONS_TOKEN` | `PETROS_POLLINATIONS_GATEWAY_MODEL` (default `openai/gpt-6.3-astra`) | OpenAI-compatible `/chat/completions` |
 | `duckduckgo` | none | `PETROS_DUCKDUCKGO_MODEL` (default `gpt-4o-mini`) | `x-vqd-4` handshake, then `/duckchat/v1/chat` SSE |
 | `aifreeforever` | none (off by default: `PETROS_AIFREE_ENABLED=true`) | `PETROS_AIFREE_MODEL` (default `gpt-6-3-astra`) | `POST /api/generate-ai-answer-openrouter` (question + model, SSE tokens) |
+| `aihorde` | none (anonymous key `0000000000`, no signup) | `PETROS_AIHORDE_MODEL` (default `aihorde-auto`) | `POST /generate/text/async` then poll `GET /generate/text/status/{id}` |
 | `freegateway` | optional (`PETROS_FREE_GATEWAY_API_KEY`) | `PETROS_FREE_GATEWAY_MODELS` | OpenAI-compatible; needs `PETROS_FREE_GATEWAY_BASE` |
 
-Keyless sites (`pollinations`, `duckduckgo`, `aifreeforever`) are enabled by
-their `PETROS_*_ENABLED` flags and need no provider key at all. The two sites
-that answer in one piece (`duckduckgo`, `aifreeforever`) are wrapped for
-`stream: true` as one content delta followed by the finish chunk; they report
-no token usage, so their `usage` is zero with `usage_reported: false` (never
-estimated).
+Keyless sites (`pollinations`, `duckduckgo`, `aifreeforever`, `aihorde`) are
+enabled by their `PETROS_*_ENABLED` flags and need no provider key at all. The
+sites that answer in one piece (`duckduckgo`, `aifreeforever`, `aihorde`) are
+wrapped for `stream: true` as one content delta followed by the finish chunk;
+they report no token usage, so their `usage` is zero with
+`usage_reported: false` (never estimated).
 
 ## Adding a provider without changing the architecture
 
@@ -150,10 +153,35 @@ estimated).
   `x-vqd-4` handshake, default model `gpt-4o-mini`; `registry_note: keyless`.
 - **AIFreeForever** (`aifreeforever`, `https://aifreeforever.com`): keyless,
   off by default, default model `gpt-6-3-astra`; `registry_note: keyless`.
+- **AI Horde** (`aihorde`, `https://aihorde.net/api/v2`): keyless anonymous
+  router (documented anonymous key `0000000000`), async submit `POST
+  /generate/text/async` + poll `GET /generate/text/status/{id}`, default model
+  `aihorde-auto`; `registry_note: keyless`. Verified with a real call from the
+  server returning an answer.
 - **Free gateway** (`freegateway`): any OpenAI-compatible free endpoint you
   configure with `PETROS_FREE_GATEWAY_BASE` (for example a local router on
   `http://127.0.0.1:18900/v1`); its model list comes from
   `PETROS_FREE_GATEWAY_MODELS`.
+
+## No-login services from fmhy.net/ai
+
+The no-login AI list at <https://fmhy.net/ai> was checked from the server for
+HTTP services that answer real completions with no login and no API key.
+Only services verified with a real call were added; the rest are left out:
+
+- **AI Horde** (`aihorde`): enabled by default. Its public anonymous key
+  `0000000000` is sent in the `apikey` header; text generation is async
+  (`POST /generate/text/async`, then `GET /generate/text/status/{id}` until
+  `done`) and was verified with a real call returning an answer. The default
+  model `aihorde-auto` lets AI Horde choose a worker model; set
+  `PETROS_AIHORDE_MODEL` to request a specific one.
+- **Already present no-login routes**: Pollinations classic (`pollinations`),
+  DuckDuckGo AI Chat (`duckduckgo`), AIFreeForever (`aifreeforever`, off by
+  default) and the configurable `freegateway` are kept and prioritized.
+- **Not added**: Solar (`solar-chat.upstage.ai`) has its REST chat route
+  disabled and needs WebSocket; Perchance is behind a Cloudflare challenge from
+  the server; Sakana's anonymous login returns 401 behind Turnstile; PublicAI
+  and the other browser UIs are login-gated or JS-only.
 
 The new free-site providers were ported from the keyless bridge router of
 `Aigameria-Runtime-Expansion-Work` (`apps/api/app/router.py` and

@@ -155,7 +155,7 @@ not here.
   "version": "1.0.0",
   "uptime_s": 124,
   "redis": "ok",
-  "providers": {"configured": 4, "total": 9},
+  "providers": {"configured": 4, "total": 10},
   "models": {"registered": 14}
 }
 ```

@@ -13,6 +13,7 @@ redact_secrets().
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -37,6 +38,7 @@ POLLINATIONS = "pollinations"
 POLLINATIONS_GATEWAY = "pollinations_gateway"
 DUCKDUCKGO = "duckduckgo"
 AIFREE = "aifreeforever"
+AIHORDE = "aihorde"
 FREE_GATEWAY = "freegateway"
 PROVIDER_NAMES: Tuple[str, ...] = (
     DEEPSEEK,
@@ -47,6 +49,7 @@ PROVIDER_NAMES: Tuple[str, ...] = (
     POLLINATIONS_GATEWAY,
     DUCKDUCKGO,
     AIFREE,
+    AIHORDE,
     FREE_GATEWAY,
 )
 
@@ -1546,6 +1549,295 @@ class FreeGatewayProvider(OpenAICompatibleProvider):
         return configured_model_specs(FREE_GATEWAY, split_csv(self.settings.free_gateway_models))
 
 
+class AIHordeProvider(OpenAICompatibleProvider):
+    """AI Horde text generation: keyless anonymous router (async submit + poll)."""
+
+    name = AIHORDE
+    title = "AI Horde (keyless)"
+    keyless = True
+
+    @property
+    def key(self) -> str:
+        return (self.settings.aihorde_api_key or "0000000000").strip() or "0000000000"
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.settings.aihorde_enabled)
+
+    @property
+    def base(self) -> str:
+        return (self.settings.aihorde_base or "https://aihorde.net/api/v2").strip().rstrip("/")
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.aihorde_timeout)
+
+    def models(self) -> List[ModelSpec]:
+        if not self.configured:
+            return []
+        return configured_model_specs(
+            AIHORDE,
+            [self.settings.aihorde_model or "aihorde-auto"],
+            note="keyless",
+            capabilities={"streaming": "buffered"},
+        )
+
+    def headers(self, key: Optional[str] = None) -> Dict[str, str]:
+        return {
+            "apikey": self.key if key is None else key,
+            "Client-Agent": "aigameria-petros:1.0:petros-token-pools",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+    def build_prompt(self, messages: List[Dict[str, Any]]) -> str:
+        parts: List[str] = []
+        for message in messages or []:
+            if not isinstance(message, dict):
+                continue
+            role = str(message.get("role") or "user")
+            content = message_text(message.get("content")).strip()
+            if not content:
+                continue
+            if role == "system":
+                parts.append(f"System: {content}")
+            elif role == "assistant":
+                parts.append(f"Assistant: {content}")
+            else:
+                parts.append(f"User: {content}")
+        return "\n".join(parts + ["Assistant:"])
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, str]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+    ) -> CompletionResult:
+        started = time.perf_counter()
+        zero = {name: 0 for name in COUNTER_FIELDS}
+        if not self.configured:
+            return CompletionResult(
+                self.name, model, False, 0, 0, usage=zero, error="disabled", error_class="not_configured"
+            )
+        base_url = self.base
+        limit = max(1.0, min(float(timeout or self.default_timeout), float(self.default_timeout)))
+        deadline = started + limit
+        try:
+            poll_interval = max(0.01, float(self.settings.aihorde_poll_interval or 2.0))
+        except (TypeError, ValueError):
+            poll_interval = 2.0
+        context = int(self.settings.aihorde_max_context or 4096)
+        params: Dict[str, Any] = {
+            "max_length": max(16, min(int(max_tokens or 128), 1024)),
+            "max_context_length": max(512, min(context, 4096)),
+        }
+        if temperature is not None:
+            try:
+                params["temperature"] = max(0.0, min(float(temperature), 5.0))
+            except (TypeError, ValueError):
+                pass
+        payload: Dict[str, Any] = {"prompt": self.build_prompt(messages), "params": params}
+        selected = str(model or "").strip()
+        if selected and selected not in ("aihorde-auto", AIHORDE):
+            payload["models"] = [selected]
+        try:
+            response = await self.client.post(
+                f"{base_url}/generate/text/async",
+                json=payload,
+                headers=self.headers(),
+                timeout=httpx.Timeout(min(30.0, limit), connect=min(10.0, limit)),
+            )
+        except httpx.TimeoutException as exc:
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                0,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=redact_secrets(str(exc)[:300] or "timeout"),
+                error_class="timeout",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                0,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=redact_secrets(str(exc)[:300]),
+                error_class="network",
+            )
+        if response.status_code >= 400:
+            text = redact_secrets((response.text or f"HTTP {response.status_code}")[:300])
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=text,
+                error_class=classify_failure(response.status_code, text) or "http_error",
+                retry_after=parse_retry_after(response.headers),
+            )
+        try:
+            submitted = response.json()
+        except Exception:  # noqa: BLE001
+            submitted = {}
+        if not isinstance(submitted, dict):
+            submitted = {}
+        job_id = str(submitted.get("id") or "").strip()
+        if not job_id:
+            text = upstream_error_text(submitted, "AI Horde returned no job id", response.status_code)
+            return CompletionResult(
+                self.name,
+                model,
+                False,
+                response.status_code,
+                int((time.perf_counter() - started) * 1000),
+                usage=zero,
+                error=text,
+                error_class="generation_failed",
+            )
+        status_url = f"{base_url}/generate/text/status/{job_id}"
+        while True:
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    0,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error="timed out waiting for AI Horde",
+                    error_class="timeout",
+                )
+            await asyncio.sleep(min(poll_interval, remaining))
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    0,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error="timed out waiting for AI Horde",
+                    error_class="timeout",
+                )
+            try:
+                poll = await self.client.get(
+                    status_url,
+                    headers=self.headers(),
+                    timeout=httpx.Timeout(min(30.0, remaining), connect=min(10.0, remaining)),
+                )
+            except httpx.TimeoutException as exc:
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    0,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error=redact_secrets(str(exc)[:300] or "timeout"),
+                    error_class="timeout",
+                )
+            except Exception as exc:  # noqa: BLE001
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    0,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error=redact_secrets(str(exc)[:300]),
+                    error_class="network",
+                )
+            if poll.status_code >= 400:
+                text = redact_secrets((poll.text or f"HTTP {poll.status_code}")[:300])
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    poll.status_code,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error=text,
+                    error_class=classify_failure(poll.status_code, text) or "http_error",
+                    retry_after=parse_retry_after(poll.headers),
+                )
+            try:
+                status = poll.json()
+            except Exception:  # noqa: BLE001
+                status = {}
+            if not isinstance(status, dict):
+                status = {}
+            if status.get("faulted"):
+                text = upstream_error_text(status, "the AI Horde generation failed", 200)
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    200,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error=text,
+                    error_class="generation_failed",
+                )
+            if not status.get("done"):
+                continue
+            generations = status.get("generations") if isinstance(status.get("generations"), list) else []
+            content = ""
+            if generations and isinstance(generations[0], dict):
+                content = str(generations[0].get("text") or "")
+            if not content.strip():
+                return CompletionResult(
+                    self.name,
+                    model,
+                    False,
+                    200,
+                    int((time.perf_counter() - started) * 1000),
+                    usage=zero,
+                    error="the model returned an empty answer",
+                    error_class="empty_response",
+                )
+            return CompletionResult(
+                self.name,
+                model,
+                True,
+                200,
+                int((time.perf_counter() - started) * 1000),
+                content=content,
+                finish_reason="stop",
+                usage=zero,
+            )
+
+    async def stream(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, str]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+    ) -> AsyncIterator[StreamEvent]:
+        async for event in buffered_stream(
+            self,
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        ):
+            yield event
+
+
 def build_providers(settings: Settings, client: httpx.AsyncClient) -> Dict[str, OpenAICompatibleProvider]:
     """The provider registry. Add a new provider by implementing the base class here."""
     return {
@@ -1557,5 +1849,6 @@ def build_providers(settings: Settings, client: httpx.AsyncClient) -> Dict[str, 
         POLLINATIONS_GATEWAY: PollinationsGatewayProvider(settings, client),
         DUCKDUCKGO: DuckDuckGoProvider(settings, client),
         AIFREE: AIFreeForeverProvider(settings, client),
+        AIHORDE: AIHordeProvider(settings, client),
         FREE_GATEWAY: FreeGatewayProvider(settings, client),
     }
