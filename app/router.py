@@ -207,7 +207,14 @@ def parse_router_choice(content: str, allowed_ids: List[str]) -> Tuple[str, str]
     if normalized in mapping:
         return mapping[normalized], reason
     for model_id in sorted(allowed_ids, key=len, reverse=True):
-        if model_id.lower() in text.lower() or model_id.lower() in normalized:
+        pattern = (
+            r"(?<![A-Za-z0-9._/:\-])"
+            + re.escape(model_id)
+            + r"(?![A-Za-z0-9._/:\-])"
+        )
+        if re.search(pattern, text, re.IGNORECASE):
+            return model_id, reason
+        if normalized and len(model_id) >= 3 and model_id.lower() in normalized:
             return model_id, reason
     return "", reason
 
