@@ -416,9 +416,15 @@ def test_aihorde_model_selection_faulted_and_failure(stub: Any, api: Any) -> Non
         assert faulted.status_code == 502, faulted.text
         assert faulted.json()["error"]["code"] == "upstream_error"
 
+    with api.open(
+        **KEYLESS_ENV,
+        PETROS_PROVIDER_ORDER="aihorde",
+        PETROS_AIHORDE_ENABLED="true",
+    ) as client:
         stub.queue("aihorde", {"mode": "error", "status": 500, "message": "horde down"})
         down = _chat(client)
         assert down.status_code == 502, down.text
+        assert down.json()["error"]["code"] == "upstream_error"
 
 
 def test_one_petros_key_daily_free_scenario_across_sites(stub: Any, api: Any) -> None:
