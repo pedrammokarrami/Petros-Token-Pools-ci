@@ -9,7 +9,7 @@ from conftest import ADMIN, API_KEY
 
 def test_connect_page_is_served_bilingual_and_secret_free(stub: Any, api: Any) -> None:
     with api.open() as client:
-        for path in ("/get-ai", "/get-ai/", "/connect", "/connect/"):
+        for path in ("/get-ai", "/get-ai/", "/connect", "/connect/", "/connect/get-ai", "/connect/get-ai/"):
             response = client.get(path)
             assert response.status_code == 200, response.text
             assert response.headers["content-type"].startswith("text/html")

@@ -666,6 +666,8 @@ def create_app() -> FastAPI:
     @app.get("/get-ai/", include_in_schema=False)
     @app.get("/connect", include_in_schema=False)
     @app.get("/connect/", include_in_schema=False)
+    @app.get("/connect/get-ai", include_in_schema=False)
+    @app.get("/connect/get-ai/", include_in_schema=False)
     async def connect_page() -> HTMLResponse:
         return connect_page_html()
 
