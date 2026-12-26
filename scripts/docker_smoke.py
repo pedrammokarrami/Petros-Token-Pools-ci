@@ -201,6 +201,7 @@ def main() -> int:
             "PETROS_DEEPSEEK_API_KEY": "",
             "PETROS_MAX_ATTEMPTS": "1",
             "PETROS_PROVIDER_ORDER": "nvidia",
+            "PETROS_ROUTER_ENABLED": "false",
             "PETROS_POLLINATIONS_ENABLED": "false",
             "PETROS_DUCKDUCKGO_ENABLED": "false",
             "PETROS_AIHORDE_ENABLED": "false",
