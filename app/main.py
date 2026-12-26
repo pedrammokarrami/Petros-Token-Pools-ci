@@ -141,8 +141,13 @@ async def require_api_key(
         peer = request.client.host if request.client is not None else ""
         client_host = peer
         if peer in ("127.0.0.1", "::1"):
-            # Behind the local reverse proxy the real client is in X-Real-IP.
-            client_host = (request.headers.get("x-real-ip") or peer).strip() or peer
+            # Behind the local reverse proxy: Cloudflare puts the visitor's
+            # address in CF-Connecting-IP and nginx puts its peer in X-Real-IP.
+            client_host = (
+                (request.headers.get("cf-connecting-ip") or "").strip()
+                or (request.headers.get("x-real-ip") or "").strip()
+                or peer
+            )
         bucket = hashlib.sha256(
             ("anonymous:" + (client_host or "unknown")).encode("utf-8")
         ).hexdigest()[:12]
