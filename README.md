@@ -156,10 +156,14 @@ claude
 ```
 
 `[examples/claude_code.sh](./examples/claude_code.sh)` sets these and runs
-`claude`. A model name the gateway does not know (`claude-sonnet-4-5-…`) is
-routed to `petros-auto`; the response keeps the requested model name. The key
-may be sent as `Authorization: Bearer …` or Anthropic's `x-api-key` header,
-and `/v1/messages/count_tokens` returns an input-token estimate.
+`claude`. On Ubuntu, `[examples/claude_code_setup.sh](./examples/claude_code_setup.sh)`
+does the whole setup in one shot: it writes `~/.claude/settings.json` and the
+shell profile exports pointing straight at the gateway (no bridge, no key) and
+verifies `/v1/messages` answers. A model name the gateway does not know
+(`claude-sonnet-4-5-…`) is routed to `petros-auto`; the response keeps the
+requested model name. The key may be sent as `Authorization: Bearer …` or
+Anthropic's `x-api-key` header, and `/v1/messages/count_tokens` returns an
+input-token estimate.
 
 ## Models
 

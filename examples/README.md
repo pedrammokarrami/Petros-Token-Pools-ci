@@ -13,6 +13,8 @@ export PETROS_API_KEY=pk_live_...                # your Petros API key
 | `javascript.mjs` | `fetch` client (non-streaming + SSE parsing) and an OpenAI Node SDK snippet |
 | `python_openai_sdk.py` | The official `openai` Python SDK with `base_url` changed only |
 | `python_httpx.py` | Plain `httpx` client for both modes with no SDK |
+| `claude_code.sh` | Runs Claude Code against the gateway's Anthropic Messages API |
+| `claude_code_setup.sh` | One-shot Ubuntu setup: writes Claude Code's settings for the gateway |
 
 Never put a provider key in a client application — the client only knows its
 Petros API key and this Base URL.
