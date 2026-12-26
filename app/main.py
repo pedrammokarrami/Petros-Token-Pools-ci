@@ -109,59 +109,56 @@ async def require_api_key(
     request: Request,
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
 ) -> AuthContext:
-    """Standard Bearer API-key authentication for the public /v1 API.
+    """Bearer API-key authentication for the public /v1 API.
 
-    Accepts the static PETROS_API_KEYS list and the managed keys created from
-    the operator panel (stored hashed in the state store).
+    The gateway is open by default (``PETROS_ALLOW_ANONYMOUS=true``): a request
+    without a key — or with the placeholder key an OpenAI SDK sends — is served
+    anonymously. A key from ``PETROS_API_KEYS`` or the operator panel is still
+    accepted and recorded. With ``PETROS_ALLOW_ANONYMOUS=false`` a valid key is
+    required and an unconfigured key list fails closed.
     """
     settings = _settings_of(request)
     keys = settings.api_key_list
     header = (authorization or "").strip()
-    if not keys:
-        environment = (settings.environment or "production").strip().lower()
-        if environment in ("development", "dev") and bool(settings.allow_anonymous) and not header:
-            return AuthContext(key_id="anonymous", label="anonymous")
-    if not header:
-        if not keys:
-            raise ApiError(
-                401,
-                "api_key_not_configured",
-                "API key authentication is not configured on this server.",
-                error_type="invalid_request_error",
-            )
-        raise ApiError(
-            401,
-            "invalid_api_key",
-            "You didn't provide an API key. Send it in the Authorization: Bearer header.",
-            error_type="invalid_request_error",
-        )
-    scheme, _, token = header.partition(" ")
-    token = token.strip()
-    if scheme.lower() != "bearer" or not token:
-        if not keys:
-            raise ApiError(
-                401,
-                "api_key_not_configured",
-                "API key authentication is not configured on this server.",
-                error_type="invalid_request_error",
-            )
-        raise ApiError(401, "invalid_api_key", "Incorrect API key provided.", error_type="invalid_request_error")
-    if any(hmac.compare_digest(token, key) for key in keys):
-        key_id = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
-        return AuthContext(key_id=key_id, label=key_id)
-    store = getattr(request.app.state, "store", None)
-    if store is not None:
-        record = await KeyManager(settings, store).authenticate(token)
-        if record is not None:
-            return AuthContext(
-                key_id=str(record.get("id") or ""),
-                label=str(record.get("label") or record.get("id") or ""),
-            )
+    if header:
+        scheme, _, token = header.partition(" ")
+        token = token.strip()
+        if scheme.lower() == "bearer" and token:
+            if any(hmac.compare_digest(token, key) for key in keys):
+                key_id = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+                return AuthContext(key_id=key_id, label=key_id)
+            store = getattr(request.app.state, "store", None)
+            if store is not None:
+                record = await KeyManager(settings, store).authenticate(token)
+                if record is not None:
+                    return AuthContext(
+                        key_id=str(record.get("id") or ""),
+                        label=str(record.get("label") or record.get("id") or ""),
+                    )
+    if bool(settings.allow_anonymous):
+        # One anonymous rate-limit/idempotency bucket per client, so one caller
+        # never uses up another's allowance, and no IP is kept in the ledger.
+        peer = request.client.host if request.client is not None else ""
+        client_host = peer
+        if peer in ("127.0.0.1", "::1"):
+            # Behind the local reverse proxy the real client is in X-Real-IP.
+            client_host = (request.headers.get("x-real-ip") or peer).strip() or peer
+        bucket = hashlib.sha256(
+            ("anonymous:" + (client_host or "unknown")).encode("utf-8")
+        ).hexdigest()[:12]
+        return AuthContext(key_id="anonymous:" + bucket, label="anonymous")
     if not keys:
         raise ApiError(
             401,
             "api_key_not_configured",
             "API key authentication is not configured on this server.",
+            error_type="invalid_request_error",
+        )
+    if not header:
+        raise ApiError(
+            401,
+            "invalid_api_key",
+            "You didn't provide an API key. Send it in the Authorization: Bearer header.",
             error_type="invalid_request_error",
         )
     raise ApiError(401, "invalid_api_key", "Incorrect API key provided.", error_type="invalid_request_error")
@@ -701,7 +698,7 @@ def create_app() -> FastAPI:
             "service": settings.service_name,
             "version": __version__,
             "api_base": "/v1",
-            "auth": "Authorization: Bearer <api key>",
+            "auth": "optional: none (anonymous) or Authorization: Bearer <api key>",
             "endpoints": {
                 "chat_completions": "POST /v1/chat/completions",
                 "models": "GET /v1/models",

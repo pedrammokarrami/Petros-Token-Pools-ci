@@ -48,6 +48,47 @@ def test_no_api_keys_configured_fails_closed_in_production(stub: Any, api: Any) 
         assert client.get("/v1/models").status_code == 200
 
 
+def test_allow_anonymous_defaults_to_open() -> None:
+    from app.config import Settings
+
+    assert Settings.model_fields["allow_anonymous"].default is True
+
+
+def test_gateway_works_without_any_key_when_anonymous_is_allowed(stub: Any, api: Any) -> None:
+    with api.open(PETROS_API_KEYS="", PETROS_ALLOW_ANONYMOUS="true") as client:
+        models = client.get("/v1/models")
+        assert models.status_code == 200
+        stub.queue("deepseek", {"content": "answered without a key"})
+        response = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "petros-auto",
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 16,
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["provider"] == "deepseek"
+        assert body["petros"]["requested_model"] == "petros-auto"
+        # An OpenAI SDK sends a placeholder key; the open gateway accepts it.
+        stub.queue("deepseek", {"content": "placeholder ok"})
+        sdk = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "petros-auto",
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 16,
+            },
+            headers={"Authorization": "Bearer sk-placeholder-key"},
+        )
+        assert sdk.status_code == 200, sdk.text
+        usage = client.get("/admin/usage", headers=ADMIN).json()
+        assert all(
+            str(row["api_key_id"]).startswith("anonymous:") for row in usage["recent"]
+        )
+
+
 def test_admin_endpoints_need_the_admin_token_and_fail_closed(stub: Any, api: Any) -> None:
     with api.open() as client:
         for path in ("/admin/usage", "/admin/health"):

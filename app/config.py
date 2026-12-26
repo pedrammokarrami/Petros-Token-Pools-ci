@@ -27,10 +27,13 @@ class Settings(BaseSettings):
     docs_enabled: bool = True
 
     # -- consumer authentication (standard Bearer API keys) --------------
-    # Comma separated API keys. Empty = fail closed (401) in production;
-    # only environment=development AND allow_anonymous=true opens without one.
+    # The gateway is open by default: with allow_anonymous=true (the default)
+    # any request is served without a key, and a key from PETROS_API_KEYS or
+    # the operator panel is optional but still honoured and recorded. Set
+    # PETROS_ALLOW_ANONYMOUS=false for strict mode: a valid key is required
+    # and no keys at all answers 401 api_key_not_configured in production.
     api_keys: str = ""
-    allow_anonymous: bool = False
+    allow_anonymous: bool = True
     # Browser CORS for the public /v1 API: "*" allows every origin (auth is the
     # Bearer key, no cookies), or a comma separated origin list.
     cors_origins: str = "*"

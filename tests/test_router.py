@@ -216,6 +216,7 @@ def test_coding_uses_freecode_router_first_and_switches_when_it_fails(
     with api.open(
         PETROS_ROUTER_ENABLED="true",
         PETROS_PROVIDER_ORDER="deepseek,nvidia",
+        PETROS_FREECODE_ENABLED="true",
         PETROS_FREECODE_API_KEY="fc-test-key-0001",
     ) as client:
         stub.queue("freecode", {"mode": "error", "status": 503, "message": "freecode down"})
@@ -243,11 +244,55 @@ def test_coding_uses_freecode_router_first_and_switches_when_it_fails(
         assert first["body"]["model"] == "free"
 
 
+def test_freecode_works_keyless_and_rests_after_an_auth_refusal(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_ROUTER_ENABLED="true",
+        PETROS_PROVIDER_ORDER="freecode,deepseek,nvidia",
+        PETROS_FREECODE_ENABLED="true",
+        PETROS_FREECODE_API_KEY="",
+    ) as client:
+        # The deployed freecode.sh API answers 401 without an account key.
+        stub.queue("freecode", {"mode": "error", "status": 401, "message": "unauthorized"})
+        stub.queue("router", {"content": json.dumps({"model": CHOSEN, "reason": "best for code"})})
+        stub.queue("nvidia", {"content": "answered"})
+        first = _chat(
+            client,
+            messages=[{"role": "user", "content": "Write a Python function and debug it."}],
+        )
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert body["petros"]["provider"] == "nvidia"
+        router = body["petros"]["router"]
+        assert router["tried"][0]["provider"] == "freecode"
+        assert router["tried"][0]["error_class"] == "auth"
+        assert router["provider"] == "grexlabs"
+        keyless_call = stub.requests[0]
+        assert keyless_call["path"] == "/freecode/chat/completions"
+        assert keyless_call["authorization"] == ""
+
+        # The refused source rests, so the next coding request starts at GrexLabs.
+        stub.queue("router", {"content": json.dumps({"model": CHOSEN, "reason": "best for code"})})
+        stub.queue("nvidia", {"content": "answered again"})
+        before = len(stub.requests)
+        second = _chat(
+            client,
+            messages=[{"role": "user", "content": "Refactor this function."}],
+        )
+        assert second.status_code == 200, second.text
+        assert second.json()["petros"]["provider"] == "nvidia"
+        second_router = second.json()["petros"]["router"]
+        assert second_router["attempts"] == 1
+        assert second_router["tried"] == []
+        assert [item["provider"] for item in stub.requests[before:]] == ["router", "nvidia"]
+
+
 def test_freecode_model_is_offered_and_chosen_for_coding(stub: Any, api: Any) -> None:
     with api.open(
         PETROS_ROUTER_ENABLED="true",
         PETROS_PROVIDER_ORDER="freecode,deepseek,nvidia",
-        PETROS_FREECODE_API_KEY="fc-test-key-0001",
+        PETROS_FREECODE_ENABLED="true",
     ) as client:
         stub.queue("freecode", {"content": json.dumps({"model": "free", "reason": "coding model"})})
         stub.queue("freecode", {"content": "the code answer"})
@@ -268,7 +313,7 @@ def test_freecode_model_is_offered_and_chosen_for_coding(stub: Any, api: Any) ->
         assert "provider: freecode" in prompt
         provider_call = stub.requests[1]
         assert provider_call["path"] == "/freecode/chat/completions"
-        assert provider_call["authorization"] == "Bearer fc-test-key-0001"
+        assert provider_call["authorization"] == ""
         assert provider_call["body"]["model"] == "free"
 
 

@@ -18,7 +18,7 @@ cp .env.example .env
 Edit `.env`:
 
 ```ini
-PETROS_API_KEYS=pk_live_change_me_1,pk_live_change_me_2   # customer keys (comma separated)
+PETROS_API_KEYS=                                        # optional customer keys; empty = open gateway (no key required)
 PETROS_ADMIN_TOKEN=<a long random string>                  # operator /admin/* and /ai-admin token
 PETROS_SECRET_KEY=<optional encryption secret for panel provider keys>
 PETROS_REDIS_URL=                                          # compose overwrites it to the Redis service

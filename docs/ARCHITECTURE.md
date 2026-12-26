@@ -6,7 +6,7 @@ client (OpenAI SDK / fetch / curl)
       ▼
 FastAPI app (app/main.py)
   ├─ request size limit middleware
-  ├─ Bearer API-key auth (hmac.compare_digest, fail-closed)
+  ├─ optional Bearer API-key auth (open by default; hmac.compare_digest)
   ├─ per-key rate limit (StateStore.incr)
   ├─ body validation → normalized messages / model / temperature / max_tokens
   ├─ optional Idempotency-Key replay (non-streaming)

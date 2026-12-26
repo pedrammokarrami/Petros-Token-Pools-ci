@@ -2,9 +2,9 @@
 
 An independent, OpenAI-compatible **AI API provider**. Send a chat request, get
 the model's answer — streaming or not — from a pool of free AI provider
-accounts managed securely on the server. Customers never see or hold provider
-keys; they configure a Base URL and their own Petros API key in any OpenAI
-SDK.
+accounts managed securely on the server. The gateway works with no API key at
+all: point any OpenAI SDK at the Base URL and go (an optional Petros API key is
+accepted when you configure one). Customers never see or hold provider keys.
 
 ```
 POST https://api.example.com/v1/chat/completions
@@ -77,9 +77,11 @@ needs only this API.
   the usage ledger, health/circuit state, rate-limit windows and idempotency
   records survive a service restart and a container redeploy.
 - **Security**: provider keys stay in server environment variables and are
-  sent only in the upstream `Authorization` header; consumer authentication is
-  a standard Bearer API key list; logs and responses never contain keys or
-  message content; errors are sanitized.
+  sent only in the upstream `Authorization` header; the `/v1` API is open by
+  default (no API key needed — optional Bearer keys are honoured when
+  configured, and the only generated key is the browser local server's
+  `pk_local_…`); logs and responses never contain keys or message content;
+  errors are sanitized.
 - **Deployment**: Dockerfile, Docker Compose (API + Redis), Nginx HTTPS/SSE
   reverse-proxy snippet, Linux install guide, health check.
 
@@ -87,16 +89,15 @@ needs only this API.
 
 ```bash
 cp .env.example .env
-# edit .env: PETROS_API_KEYS, PETROS_ADMIN_TOKEN, PETROS_NVIDIA_API_KEY, PETROS_DEEPSEEK_API_KEY
+# edit .env: PETROS_ADMIN_TOKEN and optional provider keys (the /v1 API needs no key)
 docker compose up -d --build
 curl -fsS http://127.0.0.1:8080/health
 ```
 
-Call it:
+Call it (no API key required; the header is optional):
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/chat/completions \
-  -H "Authorization: Bearer $PETROS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"petros-auto","messages":[{"role":"user","content":"Hello Petros"}]}'
 ```
@@ -112,7 +113,8 @@ curl -N -s http://127.0.0.1:8080/v1/chat/completions \
 
 ## Use it from the standard OpenAI SDKs
 
-Only the Base URL and the Petros API key change:
+Only the Base URL changes; the `api_key` value is a placeholder the SDK requires
+(the gateway is open, so any value works unless you configured real keys):
 
 ```python
 from openai import OpenAI
@@ -155,8 +157,8 @@ Raw `fetch`, cURL and Python `httpx` examples are in
   keys are set, the keyless free sites that are enabled
   (`openai-fast` on Pollinations, `gpt-4o-mini` on DuckDuckGo AI Chat,
   `aihorde-auto` on AI Horde, `gpt-6-3-astra` on AIFreeForever), and the
-  freecode.sh coding models (`free`, `muse-ember`, `gpt-astra`, `ergo`,
-  `gemini-neon`) when `PETROS_FREECODE_API_KEY` is set.
+  keyless freecode.sh coding models (`free`, `muse-ember`, `gpt-astra`,
+  `ergo`, `gemini-neon`; `PETROS_FREECODE_API_KEY` is optional).
 
 No provider or model is marked verified without a real call. Live health is
 tracked per request and per model (circuit state) and shown only on the
@@ -168,8 +170,8 @@ operator endpoint `GET /admin/health`.
 |---|---|---|---|
 | GET | `/v1` | public | Service index (API base, docs and endpoint links) |
 | GET | `/v1/docs` · `/v1/openapi.json` | public | Interactive OpenAPI documentation and schema (only `/v1` routes) |
-| POST | `/v1/chat/completions` | Bearer API key | Chat completion (non-streaming and `stream: true` SSE; text + media parts) |
-| GET | `/v1/models` | Bearer API key | OpenAI-style model list |
+| POST | `/v1/chat/completions` | optional (open by default) | Chat completion (non-streaming and `stream: true` SSE; text + media parts) |
+| GET | `/v1/models` | optional (open by default) | OpenAI-style model list |
 | GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
 | GET | `/admin` | public shell (token in page) | Management panel UI |
 | GET | `/ai-admin` | public shell (token in page) | Dedicated AI API key manager (add provider keys, see rotation) |
@@ -195,7 +197,8 @@ All settings are environment variables (`PETROS_*`); see
 
 | Variable | Meaning |
 |---|---|
-| `PETROS_API_KEYS` | Comma-separated customer API keys. Empty = 401 fail-closed in production (development + `PETROS_ALLOW_ANONYMOUS=true` is the only exception) |
+| `PETROS_API_KEYS` | Optional comma-separated Bearer API keys. The gateway is open by default, so no key is required; a listed (or panel-created) key is still accepted and recorded |
+| `PETROS_ALLOW_ANONYMOUS` | `true` (default) serves requests without a valid key anonymously (one per-client bucket for rate limit and ledger). `false` = strict mode: a valid key is required and an empty key list answers `401 api_key_not_configured` |
 | `PETROS_CORS_ORIGINS` | Browser CORS for the public `/v1` API: `*` (default) or a comma-separated origin list |
 | `PETROS_ADMIN_TOKEN` | Operator token for `/admin/*`; empty = fail-closed |
 | `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | Provider keys (server-side only). Empty disables that provider; environment fallbacks `GEMINI_API_KEY` / `OPENROUTER_API_KEY` are also read. More keys for the same provider can be added in `/ai-admin` |
@@ -205,7 +208,7 @@ All settings are environment variables (`PETROS_*`); see
 | `PETROS_POLLINATIONS_ENABLED`, `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_AIHORDE_ENABLED`, `PETROS_AIFREE_ENABLED` | Keyless free sites and routers (no provider key). Pollinations, DuckDuckGo and AI Horde are on by default; AIFreeForever is off by default |
 | `PETROS_POLLINATIONS_TOKEN` | Optional free token: unlocks the Pollinations gateway (`pollinations_gateway`) |
 | `PETROS_FREE_GATEWAY_BASE`, `PETROS_FREE_GATEWAY_API_KEY` | Optional free OpenAI-compatible gateway (for example a local router on `http://127.0.0.1:18900/v1`) |
-| `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_MODELS` | freecode.sh (free AI coding agent) through its OpenAI-compatible API (`https://freecode.sh/api/v1`); enabled only when a key is set, and coding tasks prefer it as router model and route target |
+| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_MODELS` | freecode.sh (free AI coding agent) through its OpenAI-compatible API (`https://freecode.sh/api/v1`); keyless and enabled by default, the key is optional. Coding tasks prefer it as router model and route target; a refusal rests the source and the request fails over |
 | `PETROS_PROVIDER_DAILY_REQUESTS`, `PETROS_PROVIDER_DAILY_TOKENS` | Per-provider daily limits for the UTC day, `name=count` pairs (for example `pollinations=50,duckduckgo=200`). Exhausted providers are skipped and the next one answers |
 | `PETROS_REDIS_URL` | Persistent state; Compose provides a Redis service |
 | `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_API_KEY`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS`, `PETROS_ROUTER_FALLBACK_MODELS`, `PETROS_ROUTER_CHAIN` | First-model router for `petros-auto`: a keyless GrexLabs model (`https://www.grexlabs.in/api/v1`, default `deepseek/deepseek-v4:free`) is prompted to pick the best eligible Petros model per task before routing. The router is a chain — if a router model fails for any reason the next one is asked (same-base fallback models, freecode.sh first for coding when configured, configured gateways, explicit `PETROS_ROUTER_CHAIN` sources); only when every router model fails does the provider order take over |

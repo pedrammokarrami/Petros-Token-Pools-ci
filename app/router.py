@@ -9,8 +9,9 @@ The router itself is a chain of sources, not one model. If a router model fails
 for any reason — network error, timeout, HTTP error, rate limit, auth, balance,
 an empty answer or an invalid choice — the next router model is asked before
 the request falls back to the provider order. Coding tasks prefer freecode.sh
-(``https://freecode.sh/api/v1``) as the router model and as a route target when
-it is configured.
+(``https://freecode.sh/api/v1``) as the router model and as a route target; it
+works without a key like the other keyless sites, and a source that refuses
+hard (auth or balance) rests for a while instead of being asked every request.
 """
 
 from __future__ import annotations
@@ -304,10 +305,13 @@ class ModelRouter:
     """
 
     coding_provider = "freecode"
+    # Router failures that mean "this source is not going to answer for a while".
+    RESTING_CLASSES = {"auth", "balance", "http_error"}
 
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
         self.settings = settings
         self.client = client
+        self._resting_until: Dict[str, float] = {}
 
     @property
     def enabled(self) -> bool:
@@ -333,15 +337,14 @@ class ModelRouter:
     def _freecode_source(self) -> Optional[RouterSource]:
         if not self.settings.freecode_enabled:
             return None
-        key = self._freecode_key()
         models = _split_csv(self.settings.freecode_models or FREECODE_DEFAULT_MODELS)
-        if not key or not models:
+        if not models:
             return None
         return RouterSource(
             provider=self.coding_provider,
             base=(self.settings.freecode_base or FREECODE_BASE).strip().rstrip("/"),
             model=models[0],
-            api_key=key,
+            api_key=self._freecode_key(),
             coding=True,
         )
 
@@ -458,8 +461,19 @@ class ModelRouter:
         return chain
 
     def ordered_sources(self, *, coding: bool) -> List[RouterSource]:
-        """The chain for one request: coding tasks try freecode.sh first."""
-        chain = self.sources()
+        """The chain for one request; coding tasks try freecode.sh first.
+
+        A source that recently refused hard (auth/balance/http error) rests for
+        ``PETROS_UNAVAILABLE_COOLDOWN_SECONDS`` and is skipped meanwhile, so a
+        keyless source that needs an account is asked once and not on every
+        request.
+        """
+        now = time.time()
+        chain = [
+            source
+            for source in self.sources()
+            if self._resting_until.get(source.provider, 0.0) <= now
+        ]
         if not coding:
             return chain
         return [source for source in chain if source.coding] + [
@@ -652,6 +666,9 @@ class ModelRouter:
                     "status": int(choice.status),
                 }
             )
+            if choice.error_class in self.RESTING_CLASSES:
+                rest = float(self.settings.unavailable_cooldown_seconds or 3600.0)
+                self._resting_until[source.provider] = time.time() + max(1.0, rest)
             last_error_class = choice.error_class or "router_failed"
             last_status = int(choice.status)
             if choice.reason:

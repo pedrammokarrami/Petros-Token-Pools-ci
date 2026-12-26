@@ -65,8 +65,9 @@ to select the best currently eligible Petros model for the request:
   1. `PETROS_ROUTER_BASE` / `PETROS_ROUTER_MODEL` (GrexLabs primary);
   2. `PETROS_ROUTER_FALLBACK_MODELS` — alternate model ids on the same base;
   3. freecode.sh (`PETROS_FREECODE_BASE`, model `PETROS_FREECODE_MODELS`[0])
-     when `PETROS_FREECODE_API_KEY` (or a panel key) is set; for coding tasks
-     this source is moved to the front of the chain;
+     — keyless, so it is always in the chain; for coding tasks this source is
+     moved to the front. A source that refuses hard (auth, balance, HTTP error)
+     rests for `PETROS_UNAVAILABLE_COOLDOWN_SECONDS` and is skipped meanwhile;
   4. `PETROS_ROUTER_CHAIN` entries, `;`-separated `name=base|model` or
      `name=base|model|KEY_ENV_VAR`;
   5. router sources from the configured providers: the Pollinations gateway
@@ -149,7 +150,7 @@ visible per provider under `daily_quota` in `GET /admin/health`.
 | `aifreeforever` | none (off by default: `PETROS_AIFREE_ENABLED=true`) | `PETROS_AIFREE_MODEL` (default `gpt-6-3-astra`) | `POST /api/generate-ai-answer-openrouter` (question + model, SSE tokens) |
 | `aihorde` | none (anonymous key `0000000000`, no signup) | `PETROS_AIHORDE_MODEL` (default `aihorde-auto`) | `POST /generate/text/async` then poll `GET /generate/text/status/{id}` |
 | `freegateway` | optional (`PETROS_FREE_GATEWAY_API_KEY`) | `PETROS_FREE_GATEWAY_MODELS` | OpenAI-compatible; needs `PETROS_FREE_GATEWAY_BASE` |
-| `freecode` | `PETROS_FREECODE_API_KEY` (or a panel key) | `PETROS_FREECODE_MODELS` (default `free,muse-ember,gpt-astra,ergo,gemini-neon`) | OpenAI-compatible at `https://freecode.sh/api/v1`; coding tasks prefer it; disabled until a key is set |
+| `freecode` | none (optional `PETROS_FREECODE_API_KEY` / panel key) | `PETROS_FREECODE_MODELS` (default `free,muse-ember,gpt-astra,ergo,gemini-neon`) | OpenAI-compatible at `https://freecode.sh/api/v1`; keyless like the other free sites, coding tasks prefer it; a refusal rests it and the request fails over |
 
 Keyless sites (`pollinations`, `duckduckgo`, `aifreeforever`, `aihorde`) are
 enabled by their `PETROS_*_ENABLED` flags and need no provider key at all. The
@@ -226,9 +227,12 @@ they report no token usage, so their `usage` is zero with
   {"error":"unauthorized"}` without the account key (checked from the site on
   2026-12-26); the default model ids (`free`, `muse-ember`, `gpt-astra`,
   `ergo`, `gemini-neon`) are the ids freecode's own web client names. No live
-  authenticated call is claimed here: the provider stays disabled until
-  `PETROS_FREECODE_API_KEY` (or a key added in `/ai-admin`) is present, and
-  coding tasks prefer it as router model and route target.
+  authenticated call is claimed here: the provider is keyless like the other
+  free sites (no key needed to enable it; `PETROS_FREECODE_API_KEY` is optional
+  and sent as a Bearer token when set). When freecode.sh refuses a keyless call
+  the pool's circuit breaker and the router's rest skip it for a while and the
+  request fails over, so the gateway keeps answering with no key at all. Coding
+  tasks prefer it as router model and route target.
 
 ## No-login services from fmhy.net/ai
 

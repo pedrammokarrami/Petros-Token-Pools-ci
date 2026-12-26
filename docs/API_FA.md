@@ -17,13 +17,13 @@
 | مدیریت کلیدهای ارائه‌دهنده | `https://aigameria.com/ai-admin` |
 | صفحه‌ی سرور لوکال هر کاربر (فارسی/انگلیسی) | `https://aipetros.xyz/get-ai` (مسیرهای `/connect` به آن ریدایرکت می‌شوند) |
 
-روی سرور خودتان کافی است Base URL را با آدرس همان سرور عوض کنید. همه مسیرهای `/v1` به‌جز مسیرهای کشف عمومی (`/v1`، `/v1/docs`، `/v1/openapi.json`) به کلید Bearer نیاز دارند:
+روی سرور خودتان کافی است Base URL را با آدرس همان سرور عوض کنید. درگاه به‌صورت پیش‌فرض **باز است و به هیچ کلیدی نیاز ندارد**؛ کلید Bearer اختیاری است و اگر در `PETROS_API_KEYS` یا پنل `/admin` تعریف شده باشد پذیرفته و ثبت می‌شود (کلید موقت SDK نیز قبول است). برای حالت سخت‌گیرانه `PETROS_ALLOW_ANONYMOUS=false` بگذارید:
 
 ```http
-Authorization: Bearer <PETROS_API_KEY>
+Authorization: Bearer <optional PETROS_API_KEY>
 ```
 
-- کلیدهای مشتری می‌توانند از فهرست محیطی `PETROS_API_KEYS` باشند یا از پنل `/admin` / `POST /admin/keys` ساخته شوند. کلید ساخته‌شده فقط یک بار نمایش داده می‌شود و به‌صورت SHA-256 ذخیره می‌شود.
+- کلیدهای مشتری می‌توانند از فهرست محیطی `PETROS_API_KEYS` باشند یا از پنل `/admin` / `POST /admin/keys` ساخته شوند. کلید ساخته‌شده فقط یک بار نمایش داده می‌شود و به‌صورت SHA-256 ذخیره می‌شود. تنها کلیدی که سیستم تولید می‌کند کلید `pk_local_…` سرور لوکال مرورگر در `/get-ai` است.
 - API اپراتور از هدر جداگانه‌ی `X-Admin-Token` استفاده می‌کند و کلید مشتری را قبول نمی‌کند.
 - CORS برای `/v1` به‌صورت پیش‌فرض `*` است (بدون کوکی)؛ با `PETROS_CORS_ORIGINS` می‌توان فهرست مبدأهای مجاز را محدود کرد. متدهای مجاز `GET`, `POST`, `OPTIONS` و هدرهای مجاز `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id` هستند.
 
@@ -71,8 +71,8 @@ curl -N -s "$BASE/v1/chat/completions" \
 | `GET` | `/v1` | عمومی | فهرست سرویس API و لینک‌ها |
 | `GET` | `/v1/docs` · `/v1/openapi.json` | عمومی | مستندات Swagger و OpenAPI |
 | `GET` | `/health` | عمومی | سلامت سرویس، وضعیت Redis، شمارش خلاصه ارائه‌دهنده‌ها |
-| `GET` | `/v1/models` | Bearer | فهرست مدل‌ها به شکل OpenAI |
-| `POST` | `/v1/chat/completions` | Bearer | چت (عادی و `stream: true`) |
+| `GET` | `/v1/models` | اختیاری (باز به‌صورت پیش‌فرض) | فهرست مدل‌ها به شکل OpenAI |
+| `POST` | `/v1/chat/completions` | اختیاری (باز به‌صورت پیش‌فرض) | چت (عادی و `stream: true`) |
 
 ## ۴. `POST /v1/chat/completions`
 
@@ -80,7 +80,7 @@ curl -N -s "$BASE/v1/chat/completions" \
 
 | هدر | الزامی | توضیح |
 |---|---|---|
-| `Authorization: Bearer <key>` | بله | کلید API مشتری |
+| `Authorization: Bearer <key>` | خیر | کلید API مشتری؛ در حالت باز پیش‌فرض لازم نیست |
 | `Content-Type: application/json` | بله برای بدنه JSON | — |
 | `Idempotency-Key` | خیر | فقط برای پاسخ‌های غیراستریم: ۸ تا ۹۶ کاراکتر از `A-Za-z0-9._-`؛ نتیجه‌ی ۲۰۰ با همان کلید و همان بدنه دوباره برگردانده می‌شود |
 | `X-Request-Id` | خیر | در پاسخ برگردانده می‌شود؛ همان شناسه در دفتر مصرف اپراتور ثبت می‌شود |
@@ -219,7 +219,7 @@ freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifree
 ```
 
 - `freegateway` فقط اگر `PETROS_FREE_GATEWAY_BASE` تنظیم شده باشد فعال است.
-- `freecode` (سرویس freecode.sh روی `https://freecode.sh/api/v1`) فقط وقتی فعال است که `PETROS_FREECODE_API_KEY` (یا کلید پنلی) تنظیم شده باشد؛ وظایف کدنویسی آن را ترجیح می‌دهند.
+- `freecode` (سرویس freecode.sh روی `https://freecode.sh/api/v1`) بدون کلید و به‌صورت پیش‌فرض فعال است (کلید اختیاری); وظایف کدنویسی آن را ترجیح می‌دهند و اگر رد کند مدتی استراحت می‌کند و درخواست به بعدی می‌رود.
 - `pollinations_gateway` به `PETROS_POLLINATIONS_TOKEN` نیاز دارد.
 - ارائه‌دهنده‌ها/کلیدهای قدیمی حذف نشده‌اند و به‌عنوان fallback بعد از روترهای بدون‌لاگین می‌آیند.
 - ترتیب واقعی و مدل‌های فعال را همیشه می‌توانید از `GET /v1/models` ببینید.
@@ -358,8 +358,8 @@ freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifree
 | `400` | `invalid_request` | `invalid_request_error` | JSON نامعتبر، فیلد پیام/مدل/پارامتر نامعتبر، `Idempotency-Key` نامعتبر، یا رد درخواست توسط بالادست |
 | `400` | `content_filter` | `invalid_request_error` | مسدود شدن توسط فیلتر محتوای مدل |
 | `400` | `invalid_request` | `invalid_request_error` | در `/admin/provider-keys` یا `/admin/quotas` یا `/admin/circuits/reset` ورودی نامعتبر (param مشخص می‌شود) |
-| `401` | `invalid_api_key` | `invalid_request_error` | کلید Bearer ارسال نشده یا اشتباه است |
-| `401` | `api_key_not_configured` | `invalid_request_error` | هیچ `PETROS_API_KEYS` روی سرور تنظیم نشده (fail-closed) |
+| `401` | `invalid_api_key` | `invalid_request_error` | فقط در حالت سخت‌گیرانه (`PETROS_ALLOW_ANONYMOUS=false`): کلید Bearer ارسال نشده یا اشتباه است |
+| `401` | `api_key_not_configured` | `invalid_request_error` | فقط در حالت سخت‌گیرانه و وقتی هیچ `PETROS_API_KEYS` تنظیم نشده (fail-closed) |
 | `401` | `admin_token_not_configured` | `authentication_error` | `PETROS_ADMIN_TOKEN` خالی است |
 | `401` | `admin_token_required` | `authentication_error` | هدر `X-Admin-Token` ارسال نشده |
 | `403` | `admin_token_rejected` | `authentication_error` | `X-Admin-Token` اشتباه است |
@@ -682,8 +682,8 @@ console.log(text);
 
 | متغیر | اثر |
 |---|---|
-| `PETROS_API_KEYS` | فهرست کلیدهای مشتری با کاما. خالی = fail-closed با `401 api_key_not_configured` |
-| `PETROS_ALLOW_ANONYMOUS` | فقط در `PETROS_ENVIRONMENT=development` با مقدار `true` اجازه‌ی درخواست بدون کلید مشتری می‌دهد |
+| `PETROS_API_KEYS` | فهرست کلیدهای اختیاری مشتری با کاما؛ درگاه به‌صورت پیش‌فرض بدون کلید باز است |
+| `PETROS_ALLOW_ANONYMOUS` | `true` (پیش‌فرض) = درخواست بدون کلید معتبر به‌صورت ناشناس پاسخ می‌گیرد (سطل جدا برای محدودیت نرخ و دفتر مصرف)؛ `false` = حالت سخت‌گیرانه با کلید اجباری |
 | `PETROS_ADMIN_TOKEN` | توکن اپراتور برای `X-Admin-Token`؛ خالی = fail-closed |
 | `PETROS_SECRET_KEY` | کلید رمزنگاری کلیدهای ارائه‌دهنده‌ی پنل (خالی = مشتق از `PETROS_ADMIN_TOKEN`) |
 | `PETROS_CORS_ORIGINS` | مبدأهای مجاز مرورگر برای `/v1`؛ پیش‌فرض `*` |
@@ -698,7 +698,7 @@ console.log(text);
 | `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS` | روتر مدل اول برای `petros-auto` (GrexLabs بدون کلید)؛ اگر یک مدل روتر به هر دلیلی شکست بخورد، مدل روتر بعدی در زنجیره پرسیده می‌شود |
 | `PETROS_ROUTER_FALLBACK_MODELS` | مدل‌های روتر جایگزین روی همان `PETROS_ROUTER_BASE` (با کاما) |
 | `PETROS_ROUTER_CHAIN` | منابع روتر اضافه، جداشده با `;` به شکل `name=base|model` یا `name=base|model|KEY_ENV_VAR` |
-| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_MODELS` | سرویس freecode.sh (عامل کدنویسی رایگان) روی API سازگار با OpenAI در `https://freecode.sh/api/v1`؛ فقط با کلید فعال می‌شود و وظایف کدنویسی آن را ترجیح می‌دهند |
+| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_MODELS` | سرویس freecode.sh (عامل کدنویسی رایگان) روی API سازگار با OpenAI در `https://freecode.sh/api/v1`؛ بدون کلید و پیش‌فرض فعال (کلید اختیاری)؛ وظایف کدنویسی آن را ترجیح می‌دهند |
 | `PETROS_MAX_ATTEMPTS` | حداکثر کاندیدهای تلاش‌شده در `petros-auto` (پیش‌فرض ۳) |
 | `PETROS_PROVIDER_DAILY_REQUESTS` / `PETROS_PROVIDER_DAILY_TOKENS` | سهمیه‌ی روزانه‌ی هر ارائه‌دهنده با فرمت `name=count` |
 | `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | کلید ارائه‌دهنده‌های کلیددار (سمت سرور) |

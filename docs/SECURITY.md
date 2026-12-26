@@ -9,10 +9,15 @@
 - Customer authentication is a standard `Authorization: Bearer <key>` header
   compared with `hmac.compare_digest`. Keys created from the panel add to that
   list: only their SHA-256 hash is stored in the state store, the raw key is
-  shown once, and the key list exposes only a short prefix and label. With no
-  environment keys and no managed keys the public API fails closed in
-  production (`401 api_key_not_configured`); the only exception is
-  `PETROS_ENVIRONMENT=development` **and** `PETROS_ALLOW_ANONYMOUS=true`.
+  shown once, and the key list exposes only a short prefix and label. The
+  gateway is open by default (`PETROS_ALLOW_ANONYMOUS=true`): a request with no
+  key — or with a placeholder key an OpenAI SDK sends — is served anonymously,
+  rate-limited and recorded under a per-client anonymous bucket (a hash of the
+  client address, never the address itself). Set
+  `PETROS_ALLOW_ANONYMOUS=false` for strict mode: a valid key is required and
+  an unconfigured key list fails closed in production
+  (`401 api_key_not_configured`). The only key the system generates is the
+  browser local server's own `pk_local_…` key on `/get-ai`.
 - The operator endpoints `/admin/*` require `X-Admin-Token` matching
   `PETROS_ADMIN_TOKEN` (fail-closed when empty; missing → 401, wrong → 403). A
   customer API key never opens them, and the admin token is never accepted as a

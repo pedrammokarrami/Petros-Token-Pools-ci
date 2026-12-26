@@ -2,16 +2,21 @@
 
 Base URL: `https://api.example.com/v1` (on the Aigameria server it is
 `https://aigameria.com/v1`, also reachable as `https://aigameria.com/ai-api/v1`).
-All `/v1` routes use standard Bearer API-key authentication:
+The gateway is open by default: **no API key is needed**. Send a standard
+Bearer key only if one was configured (`PETROS_API_KEYS` or a key created in
+the operator panel) — it is optional and recorded when present, and a
+placeholder key from an OpenAI SDK is accepted too:
 
 ```
-Authorization: Bearer <your Petros API key>
+Authorization: Bearer <optional Petros API key>
 ```
+
+Set `PETROS_ALLOW_ANONYMOUS=false` to require a valid key (the strict mode).
 
 Public discovery routes (no key): `GET /v1` (service index), `GET /v1/docs`
 (interactive OpenAPI page) and `GET /v1/openapi.json` (OpenAPI schema limited
-to `/v1`). Create or revoke customer keys in the operator panel at `/admin`
-(API keys section) or with `POST /admin/keys`.
+to `/v1`). Optional customer keys can be created or revoked in the operator
+panel at `/admin` (API keys section) or with `POST /admin/keys`.
 
 The local server page (English and Persian) is served at `GET /get-ai`, and at
 `GET /` for browsers (any request whose `Accept` header includes `text/html`;
@@ -22,7 +27,8 @@ server on the visitor's own device, inside the browser: a service worker served
 at `GET /get-ai/sw.js` with `Service-Worker-Allowed: /get-ai` answers
 `/get-ai/u/<instance id>/v1/models` and `/v1/chat/completions` for that visitor.
 Each visitor gets a unique instance id and a locally generated key
-(`pk_local_…`), stored in that browser only. The page shows only the local API
+(`pk_local_…`), stored in that browser only — that local key is the only key
+the system generates. The page shows only the local API
 URL and that key; routes under `/get-ai/u/…` are answered on the device, not by
 the site server.
 
@@ -280,8 +286,8 @@ Every error response has this shape:
 |---|---|---|---|
 | 400 | `invalid_request` | `invalid_request_error` | Malformed JSON, bad messages/model params, invalid `Idempotency-Key`, or the upstream rejected the request |
 | 400 | `content_filter` | `invalid_request_error` | Blocked by the model's content filter |
-| 401 | `invalid_api_key` | `invalid_request_error` | Missing or wrong Bearer API key |
-| 401 | `api_key_not_configured` | `invalid_request_error` | No `PETROS_API_KEYS` configured (fail-closed) |
+| 401 | `invalid_api_key` | `invalid_request_error` | Strict mode only (`PETROS_ALLOW_ANONYMOUS=false`): missing or wrong Bearer API key |
+| 401 | `api_key_not_configured` | `invalid_request_error` | Strict mode only and no `PETROS_API_KEYS` configured (fail-closed) |
 | 404 | `model_not_found` | `invalid_request_error` | Unknown `model` |
 | 404 | `not_found` | `invalid_request_error` | Unknown route |
 | 404 | `key_not_found` | `invalid_request_error` | Revoking a managed API key that does not exist |

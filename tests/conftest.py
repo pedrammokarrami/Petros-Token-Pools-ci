@@ -61,7 +61,7 @@ class ApiFactory:
             "PETROS_OPENROUTER_MODEL": "openrouter/free",
             "PETROS_FREE_GATEWAY_BASE": "",
             "PETROS_FREE_GATEWAY_API_KEY": "",
-            "PETROS_FREECODE_ENABLED": "true",
+            "PETROS_FREECODE_ENABLED": "false",
             "PETROS_FREECODE_BASE": self.stub.freecode_base,
             "PETROS_FREECODE_API_KEY": "",
             "PETROS_FREECODE_MODELS": "free,muse-ember",

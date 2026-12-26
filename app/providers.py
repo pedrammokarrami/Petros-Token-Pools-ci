@@ -1594,17 +1594,21 @@ class FreeGatewayProvider(OpenAICompatibleProvider):
 class FreeCodeProvider(OpenAICompatibleProvider):
     """freecode.sh: the free AI coding agent's OpenAI-compatible API.
 
-    Its ``/api/v1`` routes (``GET /models``, ``POST /chat/completions``) answer
-    ``401 {"error":"unauthorized"}`` without the account key, so the provider
-    is configured only when a key is present. The model ids default to the ones
-    freecode's own web client names (``free``, ``muse-ember``, ``gpt-astra``,
-    ``ergo``, ``gemini-neon``); set ``PETROS_FREECODE_MODELS`` if the API uses a
-    different list. No live call is claimed for it here.
+    Its ``/api/v1`` routes (``GET /models``, ``POST /chat/completions``) were
+    observed answering ``401 {"error":"unauthorized"}`` without the account key
+    (checked from the site on 2026-12-26). The provider works without a key
+    like the other keyless sites: it is configured as soon as it is enabled,
+    the key is optional (sent as a Bearer token when set), and a refusal is a
+    normal upstream failure the pool fails over from. The model ids default to
+    the ones freecode's own web client names (``free``, ``muse-ember``,
+    ``gpt-astra``, ``ergo``, ``gemini-neon``); set ``PETROS_FREECODE_MODELS`` if
+    the API uses a different list. No live call is claimed for it here.
     """
 
     name = FREE_CODE
     title = "freecode.sh"
     endpoint = "/chat/completions"
+    keyless = True
 
     @property
     def key(self) -> str:
@@ -1619,14 +1623,8 @@ class FreeCodeProvider(OpenAICompatibleProvider):
         return (self.settings.freecode_base or "https://freecode.sh/api/v1").strip().rstrip("/")
 
     @property
-    def key_present(self) -> bool:
-        return bool(self.key) or (self.keyring is not None and self.keyring.has_keys(self.name))
-
-    @property
     def configured(self) -> bool:
         if not self.settings.freecode_enabled or not self.base:
-            return False
-        if not self.key_present:
             return False
         return bool(split_csv(self.settings.freecode_models))
 
@@ -1638,7 +1636,7 @@ class FreeCodeProvider(OpenAICompatibleProvider):
         return True
 
     def models(self) -> List[ModelSpec]:
-        if not (self.settings.freecode_enabled and self.base and self.key_present):
+        if not (self.settings.freecode_enabled and self.base):
             return []
         return configured_model_specs(
             FREE_CODE,
