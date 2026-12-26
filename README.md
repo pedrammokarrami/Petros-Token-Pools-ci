@@ -26,11 +26,15 @@ needs only this API.
   to OpenAI-compatible providers), model selection, `temperature`, `max_tokens`,
   exact usage metadata, standard HTTP status codes and OpenAI-shaped error
   bodies.
-- **Bilingual connection page**: `GET /get-ai` (alias `/connect`; also served at
-  `/` to browsers) is a simple English/Persian page that shows the API URL, the
-  API key — revealed with the admin token or pasted by hand — and copyable setup
-  snippets for OpenAI-compatible agents (cURL, Python, JavaScript, environment
-  variables and OpenCode), plus a connection test against `/v1/models`.
+- **Per-visitor local server page**: `GET /get-ai` (also served at `/` to
+  browsers; `/connect` redirects there) is a minimal English/Persian page. On
+  every visit it creates that visitor's own local Petros server inside the
+  browser (a service worker served at `/get-ai/sw.js`, scope `/get-ai`) with a
+  unique instance URL (`/get-ai/u/<id>/v1`) and a locally generated API key
+  (`pk_local_…`). It shows only that URL and key, with copy buttons; the API
+  calls under the instance URL are answered on the device (OpenAI-compatible
+  `/v1/models` and `/v1/chat/completions` with the GrexLabs router and
+  Pollinations fallback), never by the site server.
 - **Management panel**: open `/admin` in a browser and sign in with
   `PETROS_ADMIN_TOKEN`. It shows the live dashboard (requests, errors, tokens,
   cost, provider mix and readiness), every provider's circuits, models and
@@ -165,7 +169,9 @@ operator endpoint `GET /admin/health`.
 | GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
 | GET | `/admin` | public shell (token in page) | Management panel UI |
 | GET | `/ai-admin` | public shell (token in page) | Dedicated AI API key manager (add provider keys, see rotation) |
-| GET | `/get-ai` (alias `/connect`) | public shell (key or token in page) | Bilingual (English/Persian) connection page: API URL, API key, agent setup snippets |
+| GET | `/get-ai` | public shell (local server in the browser) | Minimal English/Persian page: starts the visitor's local server and shows its API URL and generated key |
+| GET | `/get-ai/sw.js` | public script | The local server service worker (`Service-Worker-Allowed: /get-ai`) |
+| GET | `/connect` | public redirect | Redirects (308) to `/get-ai` |
 | GET | `/admin/provider-keys` · POST `/admin/provider-keys` · DELETE `/admin/provider-keys/{provider}/{id}` · POST `/admin/provider-keys/{provider}/{id}/reset` | `X-Admin-Token` | Provider key ring (encrypted at rest; alias `/ai-admin/api/provider-keys…`) |
 | GET | `/admin/usage` | `X-Admin-Token` | Exact usage, cost and recent requests (operator) |
 | GET | `/admin/health` | `X-Admin-Token` | Providers, keys configured, circuits, daily quotas (operator) |

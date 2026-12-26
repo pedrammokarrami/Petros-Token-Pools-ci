@@ -13,15 +13,18 @@ Public discovery routes (no key): `GET /v1` (service index), `GET /v1/docs`
 to `/v1`). Create or revoke customer keys in the operator panel at `/admin`
 (API keys section) or with `POST /admin/keys`.
 
-The bilingual connection page (English and Persian) is served at `GET /get-ai`
-(and its alias `GET /connect`), and at `GET /` for browsers (any request whose
-`Accept` header includes `text/html`; other clients still receive the JSON
-service index). On the Aigameria server it is deployed at
-`https://aipetros.xyz/get-ai`. It shows the
-API URL, the API key — revealed after the operator signs in with the admin token,
-or pasted by hand — and ready-to-copy setup snippets for OpenAI-compatible
-agents (cURL, Python, JavaScript, environment variables and OpenCode). The page
-holds no secret in its HTML; it reads the details from `GET /admin/connect`.
+The local server page (English and Persian) is served at `GET /get-ai`, and at
+`GET /` for browsers (any request whose `Accept` header includes `text/html`;
+other clients still receive the JSON service index). `/connect` (and
+`/connect/get-ai`) redirects to it with `308`. On the Aigameria server it is
+deployed at `https://aipetros.xyz/get-ai`. Opening the page starts a Petros
+server on the visitor's own device, inside the browser: a service worker served
+at `GET /get-ai/sw.js` with `Service-Worker-Allowed: /get-ai` answers
+`/get-ai/u/<instance id>/v1/models` and `/v1/chat/completions` for that visitor.
+Each visitor gets a unique instance id and a locally generated key
+(`pk_local_…`), stored in that browser only. The page shows only the local API
+URL and that key; routes under `/get-ai/u/…` are answered on the device, not by
+the site server.
 
 The `/v1` API answers browser calls (CORS): by default every origin is allowed
 without cookies (`PETROS_CORS_ORIGINS=*`); set a comma-separated origin list to

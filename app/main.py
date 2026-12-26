@@ -6,8 +6,9 @@ Endpoints:
   GET  /health                (public liveness, sanitized)
   GET  /admin                 (management panel UI)
   GET  /ai-admin              (dedicated AI API key manager page)
-  GET  /get-ai                (bilingual connection page for OpenAI-compatible agents)
-  GET  /connect               (alias of /get-ai)
+  GET  /get-ai                (minimal page: starts a local server, shows its URL and key)
+  GET  /get-ai/sw.js          (the local server service worker)
+  GET  /connect               (redirects to /get-ai)
   GET  /admin/connect         (operator: connection details incl. the API key)
   GET  /admin/usage           (operator, X-Admin-Token)
   GET  /admin/health          (operator, X-Admin-Token)
@@ -40,10 +41,10 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, Body, Depends, FastAPI, Header, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
@@ -664,12 +665,33 @@ def create_app() -> FastAPI:
 
     @app.get("/get-ai", include_in_schema=False)
     @app.get("/get-ai/", include_in_schema=False)
+    async def get_ai_page() -> HTMLResponse:
+        return connect_page_html()
+
     @app.get("/connect", include_in_schema=False)
     @app.get("/connect/", include_in_schema=False)
     @app.get("/connect/get-ai", include_in_schema=False)
     @app.get("/connect/get-ai/", include_in_schema=False)
-    async def connect_page() -> HTMLResponse:
-        return connect_page_html()
+    async def connect_redirect() -> RedirectResponse:
+        return RedirectResponse(url="/get-ai", status_code=308)
+
+    get_ai_sw_path = Path(__file__).with_name("get_ai_sw.js")
+
+    @app.get("/get-ai/sw.js", include_in_schema=False)
+    async def get_ai_service_worker() -> Response:
+        try:
+            script = get_ai_sw_path.read_text(encoding="utf-8")
+        except OSError:
+            script = "self.addEventListener('install', function () { self.skipWaiting(); });"
+        return Response(
+            content=script,
+            media_type="application/javascript",
+            headers={
+                "Service-Worker-Allowed": "/get-ai",
+                "Cache-Control": "no-cache",
+                "Vary": "Accept",
+            },
+        )
 
     @app.get("/v1")
     async def v1_index(request: Request) -> Dict[str, Any]:

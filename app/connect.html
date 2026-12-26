@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>Petros Token Pools — Connect</title>
+<title>Petros Token Pools — Local server</title>
 <style>
   :root {
     --bg: #060a13;
@@ -17,7 +17,6 @@
     --accent: #5fe1ff;
     --accent-2: #9d7bff;
     --ok: #49e3a1;
-    --warn: #ffc65c;
     --bad: #ff6b84;
     --radius: 18px;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -55,7 +54,6 @@
   [hidden] { display: none !important; }
   button, input { font: inherit; color: inherit; }
   button { cursor: pointer; }
-  a { color: var(--accent); text-decoration: none; }
   .glass {
     background: var(--panel);
     border: 1px solid var(--line);
@@ -64,11 +62,10 @@
     -webkit-backdrop-filter: blur(18px) saturate(140%);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   }
-  .wrap { max-width: 900px; margin: 0 auto; padding: 24px 16px 70px; }
-
+  .wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px 60px; }
   .top {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 14px; flex-wrap: wrap; margin-bottom: 26px;
+    gap: 12px; flex-wrap: wrap; margin-bottom: 26px;
   }
   .brand { display: flex; align-items: center; gap: 12px; }
   .brand-mark {
@@ -80,47 +77,23 @@
   }
   .brand-name { font-weight: 700; font-size: 15px; }
   .brand-sub { font-size: 12px; color: var(--muted); }
-  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .lang {
-    display: inline-flex; border: 1px solid var(--line-strong);
-    border-radius: 12px; overflow: hidden;
-  }
-  .lang-btn {
-    border: 0; background: transparent; color: var(--muted);
-    padding: 8px 11px; font-size: 12px; font-weight: 600;
-  }
+  .lang { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; }
+  .lang-btn { border: 0; background: transparent; color: var(--muted); padding: 8px 11px; font-size: 12px; font-weight: 600; }
   .lang-btn.active {
     background: linear-gradient(135deg, rgba(95, 225, 255, 0.24), rgba(157, 123, 255, 0.22));
     color: var(--txt);
   }
-
-  .hero { margin: 0 0 22px; }
-  .hero h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; }
-  .hero p { margin: 0; color: var(--muted); max-width: 640px; font-size: 13.5px; }
-
-  .card { padding: 22px; margin-bottom: 16px; }
-  .card h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
-  .sub { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }
-
-  .field { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; }
+  .card { padding: 24px; }
+  h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; letter-spacing: -0.02em; }
+  .status { min-height: 20px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .status.ok { color: var(--ok); }
+  .status.bad { color: var(--bad); }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-top: 18px; }
   .field label { font-size: 11px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
   [dir="rtl"] .field label { letter-spacing: 0; text-transform: none; font-size: 12px; }
-  input[type="text"], input[type="password"] {
-    width: 100%; min-width: 0;
-    background: rgba(6, 12, 24, 0.72);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 11px 13px;
-    outline: none;
-    transition: border-color 0.18s, box-shadow 0.18s;
-  }
-  input:focus {
-    border-color: rgba(95, 225, 255, 0.55);
-    box-shadow: 0 0 0 3px rgba(95, 225, 255, 0.12);
-  }
-  .value-row { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
-  .value-row > input, .value-row > code.value { flex: 1 1 210px; min-width: 0; }
-  code.value {
+  .row { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+  .value {
+    flex: 1 1 240px; min-width: 0;
     display: flex; align-items: center;
     background: rgba(6, 12, 24, 0.72);
     border: 1px solid var(--line);
@@ -131,9 +104,6 @@
     white-space: nowrap; overflow-x: auto;
   }
   .ltr { direction: ltr; text-align: left; }
-  .hint { color: var(--muted); font-size: 12px; }
-  code { font-family: var(--mono); }
-
   .btn {
     border: 1px solid var(--line-strong);
     background: rgba(255, 255, 255, 0.04);
@@ -145,76 +115,11 @@
   }
   .btn:hover { border-color: rgba(95, 225, 255, 0.5); background: rgba(95, 225, 255, 0.08); }
   .btn:active { transform: translateY(1px); }
-  .btn.primary {
-    border-color: transparent; color: #041018;
-    background: linear-gradient(135deg, var(--accent), #8fd4ff 45%, var(--accent-2));
-    box-shadow: 0 12px 30px rgba(95, 225, 255, 0.22);
-  }
-  .btn.primary:hover { filter: brightness(1.06); }
   .btn.small { padding: 8px 11px; font-size: 12px; border-radius: 10px; }
-  .btn:disabled { opacity: 0.55; cursor: default; }
-  a.btn { color: var(--txt); }
-
-  .operator { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
-  .operator summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 12.5px; }
-  .operator-body { margin-top: 4px; }
-
-  .test-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
-  .status { font-size: 12.5px; color: var(--muted); }
-  .status.ok { color: var(--ok); }
-  .status.bad { color: var(--bad); }
-  .status.info { color: var(--muted); }
-
-  .models { margin-top: 16px; }
-  .models-title { font-size: 11px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
-  [dir="rtl"] .models-title { letter-spacing: 0; text-transform: none; font-size: 12px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .chip {
-    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04);
-    border-radius: 999px; padding: 5px 10px;
-    font-family: var(--mono); font-size: 11.5px;
-    transition: border-color 0.18s, background 0.18s;
-  }
-  .chip:hover { border-color: rgba(95, 225, 255, 0.55); background: rgba(95, 225, 255, 0.08); }
-
-  .steps { margin: 12px 0 0; padding-inline-start: 20px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
-  .steps li::marker { color: var(--accent); }
-
-  .code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
-  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-  .tab {
-    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
-    border-radius: 10px; padding: 7px 10px; font-size: 12px; font-weight: 600; color: var(--muted);
-  }
-  .tab.active {
-    border-color: rgba(95, 225, 255, 0.55);
-    background: rgba(95, 225, 255, 0.12);
-    color: var(--txt);
-  }
-  pre {
-    margin: 10px 0 0; padding: 14px;
-    background: rgba(3, 7, 16, 0.72);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    overflow: auto; max-height: 380px;
-    direction: ltr; text-align: left;
-  }
-  pre code { font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre; color: #d7e3fb; }
-  .card .hint { margin-top: 12px; }
-
-  .foot { display: flex; justify-content: center; margin-top: 22px; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    border: 1px solid var(--line); border-radius: 999px;
-    padding: 7px 13px; font-size: 12px; color: var(--muted); background: rgba(16, 24, 42, 0.5);
-  }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-  .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(73, 227, 161, 0.6); }
-  .dot.bad { background: var(--bad); }
-
+  .hint { color: var(--muted); font-size: 12px; margin: 16px 0 0; }
   .toast {
     position: fixed; inset-block-end: 22px; inset-inline: 0; margin-inline: auto;
-    width: fit-content; max-width: min(360px, calc(100vw - 36px));
+    width: fit-content; max-width: min(340px, calc(100vw - 36px));
     padding: 10px 15px; border-radius: 12px;
     background: rgba(13, 20, 36, 0.95); border: 1px solid var(--line-strong);
     font-size: 12.5px; box-shadow: 0 18px 45px rgba(0, 0, 0, 0.4);
@@ -223,12 +128,10 @@
   }
   .toast.show { opacity: 1; transform: none; }
   .toast.bad { border-color: rgba(255, 107, 132, 0.5); color: #ffd0d8; }
-
-  @media (max-width: 640px) {
-    .wrap { padding: 18px 13px 56px; }
-    .hero h1 { font-size: 24px; }
-    .card { padding: 17px; }
-    .top-actions { width: 100%; }
+  @media (max-width: 560px) {
+    .wrap { padding: 18px 13px 50px; }
+    .card { padding: 18px; }
+    h1 { font-size: 20px; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -242,101 +145,37 @@
       <div class="brand-mark" aria-hidden="true">P</div>
       <div>
         <div class="brand-name">Petros Token Pools</div>
-        <div class="brand-sub" data-i18n="brandSub">Connect OpenAI-compatible agents</div>
+        <div class="brand-sub" data-i18n="brandSub">Local server</div>
       </div>
     </div>
-    <div class="top-actions">
-      <a class="btn small" href="/admin" data-i18n="navAdmin">Admin panel</a>
-      <a class="btn small" href="/ai-admin" data-i18n="navKeys">API keys</a>
-      <a class="btn small" href="/v1/docs" data-i18n="navDocs">API docs</a>
-      <div class="lang" role="group" data-i18n-aria="langGroup" aria-label="Language">
-        <button type="button" id="lang-en" class="lang-btn" aria-pressed="true">EN</button>
-        <button type="button" id="lang-fa" class="lang-btn" aria-pressed="false">فارسی</button>
-      </div>
+    <div class="lang" role="group" data-i18n-aria="langGroup" aria-label="Language">
+      <button type="button" id="lang-en" class="lang-btn" aria-pressed="true">EN</button>
+      <button type="button" id="lang-fa" class="lang-btn" aria-pressed="false">فارسی</button>
     </div>
   </header>
 
-  <section class="hero">
-    <h1 data-i18n="title">Connect an OpenAI-compatible agent</h1>
-    <p data-i18n="intro">Use this server as an OpenAI-compatible endpoint for your agent, app or tool. Copy the API URL and the API key from this page.</p>
-  </section>
+  <section class="card glass">
+    <h1 data-i18n="title">Your local Petros server</h1>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
 
-  <section class="card glass" aria-labelledby="conn-title">
-    <h2 id="conn-title" data-i18n="connTitle">Connection details</h2>
-
-    <div class="field">
-      <label data-i18n="apiUrlLabel">API URL</label>
-      <div class="value-row">
-        <code class="value ltr" id="api-url" dir="ltr"></code>
-        <button type="button" class="btn small" id="copy-url" data-i18n="copy">Copy</button>
-      </div>
-      <div class="hint" data-i18n="apiUrlHint">Use this as the Base URL in your agent.</div>
-    </div>
-
-    <div class="field">
-      <label for="api-key" data-i18n="apiKeyLabel">API key</label>
-      <div class="value-row">
-        <input id="api-key" type="password" autocomplete="off" spellcheck="false" dir="ltr" data-i18n-placeholder="apiKeyPlaceholder" placeholder="Paste your API key">
-        <button id="toggle-key" class="btn small" type="button" aria-pressed="false" data-i18n="show">Show</button>
-        <button id="copy-key" class="btn small" type="button" data-i18n="copy">Copy</button>
-      </div>
-      <div class="hint" data-i18n="apiKeyHint">Kept in this browser only. Paste the key yourself or reveal it with the admin token.</div>
-    </div>
-
-    <details id="operator" class="operator">
-      <summary data-i18n="operatorSummary">Operator: reveal the API key</summary>
-      <div class="operator-body">
-        <div class="field">
-          <label for="admin-token" data-i18n="adminTokenLabel">Admin token</label>
-          <div class="value-row">
-            <input id="admin-token" type="password" autocomplete="off" spellcheck="false" dir="ltr" placeholder="X-Admin-Token">
-            <button id="reveal-btn" class="btn primary small" type="button" data-i18n="reveal">Reveal</button>
-          </div>
-          <div class="hint" data-i18n="operatorHint">Sent to this server as X-Admin-Token. It stays in this tab.</div>
+    <div id="fields" hidden>
+      <div class="field">
+        <label data-i18n="urlLabel">API URL</label>
+        <div class="row">
+          <code id="local-url" class="value ltr" dir="ltr"></code>
+          <button id="copy-url" type="button" class="btn small" data-i18n="copy">Copy</button>
         </div>
-        <div id="operator-status" class="status" role="status" aria-live="polite"></div>
       </div>
-    </details>
-
-    <div class="test-row">
-      <button id="test-btn" class="btn primary" type="button" data-i18n="test">Test connection</button>
-      <span id="test-status" class="status" role="status" aria-live="polite"></span>
-    </div>
-
-    <div id="models-wrap" class="models" hidden>
-      <div class="models-title" data-i18n="modelsLabel">Available models</div>
-      <div id="models" class="chips"></div>
+      <div class="field">
+        <label data-i18n="keyLabel">API key</label>
+        <div class="row">
+          <code id="local-key" class="value ltr" dir="ltr"></code>
+          <button id="copy-key" type="button" class="btn small" data-i18n="copy">Copy</button>
+        </div>
+      </div>
+      <p class="hint" data-i18n="hint">This server runs on this device inside your browser. The URL and key are stored only in this browser.</p>
     </div>
   </section>
-
-  <section class="card glass" aria-labelledby="agent-title">
-    <h2 id="agent-title" data-i18n="agentTitle">Connect an OpenAI-compatible agent</h2>
-    <ol class="steps">
-      <li data-i18n="step1">In your agent, choose an OpenAI-compatible provider.</li>
-      <li data-i18n="step2">Set the Base URL to the API URL above and the API key to the key above.</li>
-      <li data-i18n="step3">Use the model petros-auto so Petros routes each request to the best available model, or pick any id from the models list.</li>
-    </ol>
-
-    <div class="code-head">
-      <div class="tabs" role="tablist" data-i18n-aria="tabsGroup" aria-label="Examples">
-        <button type="button" class="tab active" role="tab" aria-selected="true" data-snippet="curl">cURL</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-snippet="python">Python</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-snippet="javascript">JavaScript</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-snippet="env">ENV</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-snippet="opencode">OpenCode</button>
-      </div>
-      <button type="button" class="btn small" id="copy-snippet" data-i18n="copyCode">Copy code</button>
-    </div>
-    <pre dir="ltr"><code id="snippet" dir="ltr"></code></pre>
-    <div class="hint" data-i18n="apiNote">The /v1 API is OpenAI-compatible: chat completions (streaming and non-streaming), tools and the models list.</div>
-  </section>
-
-  <footer class="foot">
-    <span class="pill" role="status" aria-live="polite" data-i18n-aria="serviceStatus" aria-label="Service status">
-      <span id="health-dot" class="dot idle" aria-hidden="true"></span>
-      <span id="health-text"></span>
-    </span>
-  </footer>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -345,299 +184,62 @@
 (function () {
   'use strict';
 
-  var KEY_STORE = 'petros.connect.key';
-  var LANG_STORE = 'petros.connect.lang';
-  var apiBase = window.location.origin + '/v1';
+  var STORAGE_KEY = 'petros.local.instance.v1';
+  var RELOAD_FLAG = 'petros.local.reloaded.v1';
 
   var TEXT = {
     en: {
-      pageTitle: 'Petros Token Pools — Connect',
-      brandSub: 'Connect OpenAI-compatible agents',
+      pageTitle: 'Petros Token Pools — Local server',
+      brandSub: 'Local server',
       langGroup: 'Language',
-      navAdmin: 'Admin panel',
-      navKeys: 'API keys',
-      navDocs: 'API docs',
-      title: 'Connect an OpenAI-compatible agent',
-      intro: 'Use this server as an OpenAI-compatible endpoint for your agent, app or tool. Copy the API URL and the API key from this page.',
-      connTitle: 'Connection details',
-      apiUrlLabel: 'API URL',
-      apiUrlHint: 'Use this as the Base URL in your agent.',
+      title: 'Your local Petros server',
+      urlLabel: 'API URL',
+      keyLabel: 'API key',
       copy: 'Copy',
-      apiKeyLabel: 'API key',
-      apiKeyPlaceholder: 'Paste your API key',
-      apiKeyHint: 'Kept in this browser only. Paste the key yourself or reveal it with the admin token.',
-      show: 'Show',
-      hide: 'Hide',
-      operatorSummary: 'Operator: reveal the API key',
-      adminTokenLabel: 'Admin token',
-      reveal: 'Reveal',
-      operatorHint: 'Sent to this server as X-Admin-Token. It stays in this tab.',
-      test: 'Test connection',
-      testTesting: 'Testing…',
-      testOk: 'Connected — {n} models available',
-      testFail: 'Connection failed: {detail}',
-      testMissing: 'Enter an API key first.',
-      testNetwork: 'Network error — the server did not answer.',
-      modelsLabel: 'Available models',
-      copyModel: 'Copy model id',
-      agentTitle: 'Connect an OpenAI-compatible agent',
-      step1: 'In your agent, choose an OpenAI-compatible provider.',
-      step2: 'Set the Base URL to the API URL above and the API key to the key above.',
-      step3: 'Use the model petros-auto so Petros routes each request to the best available model, or pick any id from the models list.',
-      tabsGroup: 'Examples',
-      copyCode: 'Copy code',
-      apiNote: 'The /v1 API is OpenAI-compatible: chat completions (streaming and non-streaming), tools and the models list.',
-      serviceStatus: 'Service status',
-      healthChecking: 'Checking service…',
-      healthOk: 'Service online',
-      healthBad: 'Service unreachable',
+      hint: 'This server runs on this device inside your browser. The URL and key are stored only in this browser.',
+      starting: 'Starting your local server…',
+      ready: 'Local server is ready.',
+      unsupported: 'This browser does not support the local server.',
+      swFailed: 'The local server could not start. Reload this page.',
+      serverFailed: 'The local server did not answer. Reload this page.',
       copied: 'Copied',
-      copyFailed: 'Copy failed',
-      adminChecking: 'Checking admin token…',
-      adminRejected: 'Admin token was rejected.',
-      adminNotConfigured: 'The server has no admin token configured.',
-      adminFailed: 'Could not load connection details: {detail}',
-      adminNeeded: 'Enter the admin token first.',
-      adminNoKey: 'No API key is set in the server environment. Create one in API keys and paste it here.',
-      adminShown: 'API key loaded from the server.',
-      adminNetwork: 'The server did not answer.'
+      copyFailed: 'Copy failed'
     },
     fa: {
-      pageTitle: 'Petros Token Pools — اتصال به API',
-      brandSub: 'اتصال ایجنت‌های سازگار با OpenAI',
+      pageTitle: 'Petros Token Pools — سرور لوکال',
+      brandSub: 'سرور لوکال',
       langGroup: 'زبان',
-      navAdmin: 'پنل مدیریت',
-      navKeys: 'کلیدهای API',
-      navDocs: 'مستندات API',
-      title: 'ایجنت سازگار با OpenAI را وصل کنید',
-      intro: 'این سرور را به‌عنوان یک API سازگار با OpenAI به ایجنت، اپلیکیشن یا ابزار خود وصل کنید. آدرس API و کلید API را از همین صفحه کپی کنید.',
-      connTitle: 'اطلاعات اتصال',
-      apiUrlLabel: 'آدرس API',
-      apiUrlHint: 'همین آدرس را به‌عنوان Base URL در ایجنت خود بگذارید.',
+      title: 'سرور لوکال Petros شما',
+      urlLabel: 'آدرس API',
+      keyLabel: 'کلید API',
       copy: 'کپی',
-      apiKeyLabel: 'کلید API',
-      apiKeyPlaceholder: 'کلید API را وارد کنید',
-      apiKeyHint: 'کلید فقط در حافظهٔ همین مرورگر ذخیره می‌شود. می‌توانید کلید را دستی وارد کنید یا با توکن مدیریت آن را نمایش دهید.',
-      show: 'نمایش',
-      hide: 'مخفی کردن',
-      operatorSummary: 'اپراتور: نمایش خودکار کلید API',
-      adminTokenLabel: 'توکن مدیریت',
-      reveal: 'نمایش کلید',
-      operatorHint: 'توکن به همین سرور با هدر X-Admin-Token فرستاده می‌شود و فقط تا بسته شدن این تب نگه داشته می‌شود.',
-      test: 'آزمایش اتصال',
-      testTesting: 'در حال آزمایش…',
-      testOk: 'متصل شد — {n} مدل در دسترس است',
-      testFail: 'اتصال ناموفق بود: {detail}',
-      testMissing: 'اول کلید API را وارد کنید.',
-      testNetwork: 'خطای شبکه؛ سرور پاسخ نداد.',
-      modelsLabel: 'مدل‌های در دسترس',
-      copyModel: 'کپی شناسهٔ مدل',
-      agentTitle: 'اتصال به ایجنت سازگار با OpenAI',
-      step1: 'در ایجنت خود یک ارائه‌دهندهٔ سازگار با OpenAI انتخاب کنید.',
-      step2: 'Base URL را همان آدرس API بالا و API key را همان کلید بالا قرار دهید.',
-      step3: 'مدل را petros-auto بگذارید تا Petros هر درخواست را به بهترین مدل در دسترس بفرستد، یا هر شناسه‌ای از فهرست مدل‌ها بدهید.',
-      tabsGroup: 'نمونه‌ها',
-      copyCode: 'کپی کد',
-      apiNote: 'مسیرهای /v1 با OpenAI سازگارند: چت‌کامپلیشن (عادی و استریم)، ابزارها (tools) و فهرست مدل‌ها.',
-      serviceStatus: 'وضعیت سرویس',
-      healthChecking: 'بررسی وضعیت سرویس…',
-      healthOk: 'سرویس آنلاین است',
-      healthBad: 'سرویس در دسترس نیست',
+      hint: 'این سرور روی همین دستگاه و داخل مرورگر شما اجرا می‌شود. آدرس و کلید فقط در همین مرورگر ذخیره می‌شوند.',
+      starting: 'در حال ساخت سرور لوکال…',
+      ready: 'سرور لوکال آماده است.',
+      unsupported: 'مرورگر شما از سرور لوکال پشتیبانی نمی‌کند.',
+      swFailed: 'راه‌اندازی سرور لوکال ناموفق بود. صفحه را دوباره باز کنید.',
+      serverFailed: 'سرور لوکال پاسخ نداد. صفحه را دوباره باز کنید.',
       copied: 'کپی شد',
-      copyFailed: 'کپی ناموفق بود',
-      adminChecking: 'در حال بررسی توکن مدیریت…',
-      adminRejected: 'توکن مدیریت رد شد.',
-      adminNotConfigured: 'توکن مدیریت روی سرور تنظیم نشده است.',
-      adminFailed: 'دریافت اطلاعات اتصال ناموفق بود: {detail}',
-      adminNeeded: 'اول توکن مدیریت را وارد کنید.',
-      adminNoKey: 'در محیط سرور کلید API تنظیم نشده است. از بخش کلیدهای API یک کلید بسازید و اینجا وارد کنید.',
-      adminShown: 'کلید API از سرور خوانده شد.',
-      adminNetwork: 'سرور پاسخ نداد.'
+      copyFailed: 'کپی ناموفق بود'
     }
   };
 
-  var state = {
-    lang: 'en',
-    apiKey: '',
-    showKey: false,
-    snippet: 'curl',
-    models: [],
-    test: null,
-    admin: null,
-    health: null
-  };
-
+  var state = { lang: 'en', status: 'starting', apiUrl: '', apiKey: '' };
   var toastTimer = 0;
 
   function el(id) { return document.getElementById(id); }
 
   function detectLang() {
     try {
-      var stored = localStorage.getItem(LANG_STORE);
+      var stored = localStorage.getItem('petros.local.lang');
       if (stored === 'fa' || stored === 'en') return stored;
     } catch (err) {}
     return (navigator.language || '').toLowerCase().indexOf('fa') === 0 ? 'fa' : 'en';
   }
 
-  function t(key, vars) {
+  function t(key) {
     var table = TEXT[state.lang] || TEXT.en;
-    var value = Object.prototype.hasOwnProperty.call(table, key) ? table[key] : TEXT.en[key];
-    if (value == null) value = key;
-    if (vars) {
-      Object.keys(vars).forEach(function (name) {
-        value = value.split('{' + name + '}').join(String(vars[name]));
-      });
-    }
-    return value;
-  }
-
-  function escQuoted(value) {
-    return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  }
-
-  function currentKey() {
-    return (state.apiKey || '').trim() || '<YOUR_API_KEY>';
-  }
-
-  function buildSnippet(kind) {
-    var base = apiBase;
-    var key = currentKey();
-    var q = escQuoted;
-    if (kind === 'python') {
-      return [
-        'from openai import OpenAI',
-        '',
-        'client = OpenAI(',
-        '    base_url="' + q(base) + '",',
-        '    api_key="' + q(key) + '",',
-        ')',
-        '',
-        'reply = client.chat.completions.create(',
-        '    model="petros-auto",',
-        '    messages=[{"role": "user", "content": "Hello!"}],',
-        ')',
-        'print(reply.choices[0].message.content)'
-      ].join('\n');
-    }
-    if (kind === 'javascript') {
-      return [
-        'import OpenAI from "openai";',
-        '',
-        'const client = new OpenAI({',
-        '  baseURL: "' + q(base) + '",',
-        '  apiKey: "' + q(key) + '",',
-        '});',
-        '',
-        'const reply = await client.chat.completions.create({',
-        '  model: "petros-auto",',
-        '  messages: [{ role: "user", content: "Hello!" }],',
-        '});',
-        'console.log(reply.choices[0].message.content);'
-      ].join('\n');
-    }
-    if (kind === 'env') {
-      return [
-        '# OpenAI SDKs and many OpenAI-compatible agents read these variables',
-        'export OPENAI_BASE_URL="' + q(base) + '"',
-        'export OPENAI_API_KEY="' + q(key) + '"',
-        '',
-        '# model: petros-auto (or any id from /v1/models)'
-      ].join('\n');
-    }
-    if (kind === 'opencode') {
-      return [
-        '{',
-        '  "$schema": "https://opencode.ai/config.json",',
-        '  "provider": {',
-        '    "petros": {',
-        '      "npm": "@ai-sdk/openai-compatible",',
-        '      "name": "Petros Token Pools",',
-        '      "options": {',
-        '        "baseURL": ' + JSON.stringify(String(base)) + ',',
-        '        "apiKey": ' + JSON.stringify(String(key)),
-        '      },',
-        '      "models": {',
-        '        "petros-auto": { "name": "Petros Auto" }',
-        '      }',
-        '    }',
-        '  },',
-        '  "model": "petros/petros-auto"',
-        '}'
-      ].join('\n');
-    }
-    return [
-      'curl "' + q(base) + '/chat/completions" \\',
-      '  -H "Authorization: Bearer ' + q(key) + '" \\',
-      '  -H "Content-Type: application/json" \\',
-      '  -d \'{',
-      '    "model": "petros-auto",',
-      '    "messages": [{"role": "user", "content": "Hello!"}]',
-      '  }\''
-    ].join('\n');
-  }
-
-  function renderSnippet() {
-    el('snippet').textContent = buildSnippet(state.snippet);
-    document.querySelectorAll('.tab').forEach(function (tab) {
-      var active = tab.getAttribute('data-snippet') === state.snippet;
-      tab.classList.toggle('active', active);
-      tab.setAttribute('aria-selected', active ? 'true' : 'false');
-    });
-  }
-
-  function renderStatus() {
-    var node = el('test-status');
-    if (!state.test) { node.textContent = ''; node.className = 'status'; return; }
-    node.textContent = t(state.test.key, state.test.vars || null);
-    node.className = 'status ' + (state.test.type || '');
-  }
-
-  function renderOperatorStatus() {
-    var node = el('operator-status');
-    if (!state.admin) { node.textContent = ''; node.className = 'status'; return; }
-    node.textContent = t(state.admin.key, state.admin.vars || null);
-    node.className = 'status ' + (state.admin.type || '');
-  }
-
-  function renderModels() {
-    var wrap = el('models-wrap');
-    var list = el('models');
-    list.textContent = '';
-    if (!state.models.length) { wrap.hidden = true; return; }
-    wrap.hidden = false;
-    state.models.forEach(function (id) {
-      var chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'chip';
-      chip.textContent = id;
-      chip.title = t('copyModel');
-      chip.setAttribute('aria-label', t('copyModel') + ': ' + id);
-      chip.addEventListener('click', function () { copyText(id); });
-      list.appendChild(chip);
-    });
-  }
-
-  function renderHealth() {
-    var dot = el('health-dot');
-    var text = el('health-text');
-    if (!state.health) {
-      dot.className = 'dot';
-      text.textContent = t('healthChecking');
-      return;
-    }
-    if (state.health === 'ok') {
-      dot.className = 'dot ok';
-      text.textContent = t('healthOk');
-    } else {
-      dot.className = 'dot bad';
-      text.textContent = t('healthBad');
-    }
-  }
-
-  function renderKeyVisibility() {
-    el('api-key').type = state.showKey ? 'text' : 'password';
-    el('toggle-key').textContent = state.showKey ? t('hide') : t('show');
-    el('toggle-key').setAttribute('aria-pressed', state.showKey ? 'true' : 'false');
+    return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : TEXT.en[key];
   }
 
   function applyLanguage() {
@@ -647,9 +249,6 @@
     document.querySelectorAll('[data-i18n]').forEach(function (node) {
       node.textContent = t(node.getAttribute('data-i18n'));
     });
-    document.querySelectorAll('[data-i18n-placeholder]').forEach(function (node) {
-      node.setAttribute('placeholder', t(node.getAttribute('data-i18n-placeholder')));
-    });
     document.querySelectorAll('[data-i18n-aria]').forEach(function (node) {
       node.setAttribute('aria-label', t(node.getAttribute('data-i18n-aria')));
     });
@@ -657,19 +256,18 @@
     el('lang-fa').classList.toggle('active', state.lang === 'fa');
     el('lang-en').setAttribute('aria-pressed', state.lang === 'en' ? 'true' : 'false');
     el('lang-fa').setAttribute('aria-pressed', state.lang === 'fa' ? 'true' : 'false');
-    renderKeyVisibility();
-    renderSnippet();
-    renderStatus();
-    renderOperatorStatus();
-    renderModels();
-    renderHealth();
+    render();
   }
 
-  function saveKey() {
-    try {
-      if (state.apiKey) localStorage.setItem(KEY_STORE, state.apiKey);
-      else localStorage.removeItem(KEY_STORE);
-    } catch (err) {}
+  function render() {
+    var status = el('status');
+    status.textContent = t(state.status);
+    status.className = 'status' + (state.status === 'ready' ? ' ok' : (state.status === 'starting' ? '' : ' bad'));
+    if (state.status === 'ready') {
+      el('local-url').textContent = state.apiUrl;
+      el('local-key').textContent = state.apiKey;
+      el('fields').hidden = false;
+    }
   }
 
   function toast(message, bad) {
@@ -682,7 +280,7 @@
     toastTimer = window.setTimeout(function () {
       node.classList.remove('show');
       window.setTimeout(function () { node.hidden = true; }, 220);
-    }, 1700);
+    }, 1600);
   }
 
   function fallbackCopy(text) {
@@ -713,156 +311,164 @@
     }
   }
 
-  async function testConnection() {
-    var key = state.apiKey.trim();
-    if (!key) {
-      state.test = { type: 'bad', key: 'testMissing' };
-      renderStatus();
-      return;
-    }
-    state.test = { type: 'info', key: 'testTesting' };
-    renderStatus();
-    el('test-btn').disabled = true;
-    try {
-      var response = await fetch('/v1/models', {
-        headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' }
-      });
-      var body = {};
-      try { body = await response.json(); } catch (err) { body = {}; }
-      if (!response.ok) {
-        var detail = (body && body.error && body.error.message) ? body.error.message : ('HTTP ' + response.status);
-        state.models = [];
-        state.test = { type: 'bad', key: 'testFail', vars: { detail: detail } };
-      } else {
-        var data = Array.isArray(body.data) ? body.data : [];
-        state.models = data.map(function (item) {
-          return item && item.id ? String(item.id) : '';
-        }).filter(Boolean);
-        state.test = { type: 'ok', key: 'testOk', vars: { n: state.models.length } };
-      }
-    } catch (err) {
-      state.models = [];
-      state.test = { type: 'bad', key: 'testNetwork' };
-    } finally {
-      el('test-btn').disabled = false;
-    }
-    renderStatus();
-    renderModels();
+  function randomBytesHex(count) {
+    var bytes = new Uint8Array(count);
+    crypto.getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (b) {
+      return ('0' + b.toString(16)).slice(-2);
+    }).join('');
   }
 
-  async function revealKey() {
-    var token = el('admin-token').value.trim();
-    if (!token) {
-      state.admin = { type: 'bad', key: 'adminNeeded' };
-      renderOperatorStatus();
-      return;
-    }
-    state.admin = { type: 'info', key: 'adminChecking' };
-    renderOperatorStatus();
-    el('reveal-btn').disabled = true;
-    try {
-      var response = await fetch('/admin/connect', {
-        headers: { 'X-Admin-Token': token, Accept: 'application/json' }
-      });
-      var body = {};
-      try { body = await response.json(); } catch (err) { body = {}; }
-      if (!response.ok) {
-        var code = body && body.error && body.error.code;
-        if (code === 'admin_token_not_configured') {
-          state.admin = { type: 'bad', key: 'adminNotConfigured' };
-        } else if (response.status === 401 || response.status === 403) {
-          state.admin = { type: 'bad', key: 'adminRejected' };
-        } else {
-          var detail = (body && body.error && body.error.message) ? body.error.message : ('HTTP ' + response.status);
-          state.admin = { type: 'bad', key: 'adminFailed', vars: { detail: detail } };
-        }
-      } else {
-        var key = String(body.api_key || '');
-        if (key) {
-          state.apiKey = key;
-          el('api-key').value = key;
-          saveKey();
-          state.admin = { type: 'ok', key: 'adminShown' };
-          renderSnippet();
-          await testConnection();
-        } else {
-          state.admin = { type: 'bad', key: 'adminNoKey' };
-        }
-      }
-    } catch (err) {
-      state.admin = { type: 'bad', key: 'adminNetwork' };
-    } finally {
-      el('reveal-btn').disabled = false;
-    }
-    renderOperatorStatus();
+  function randomKey() {
+    var bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    var out = 'pk_local_';
+    for (var i = 0; i < bytes.length; i++) out += alphabet[bytes[i] % alphabet.length];
+    return out;
   }
 
-  async function checkHealth() {
+  function loadOrCreateInstance() {
     try {
-      var response = await fetch('/health', { headers: { Accept: 'application/json' } });
-      state.health = response.ok ? 'ok' : 'bad';
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var data = JSON.parse(raw);
+        if (data && /^[a-z0-9]{16}$/.test(String(data.id || '')) && /^pk_local_[A-Za-z0-9]{16,}$/.test(String(data.key || ''))) {
+          return data;
+        }
+      }
+    } catch (err) {}
+    var instance = { id: randomBytesHex(8), key: randomKey() };
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(instance)); } catch (err) {}
+    return instance;
+  }
+
+  function sendConfig(worker, instance) {
+    return new Promise(function (resolve) {
+      var channel = new MessageChannel();
+      var timer = window.setTimeout(function () { resolve(false); }, 3000);
+      channel.port1.onmessage = function (event) {
+        window.clearTimeout(timer);
+        resolve(Boolean(event.data && event.data.ok));
+      };
+      try {
+        worker.postMessage(
+          { type: 'petros-local-config', instanceId: instance.id, apiKey: instance.key },
+          [channel.port2]
+        );
+      } catch (err) {
+        window.clearTimeout(timer);
+        resolve(false);
+      }
+    });
+  }
+
+  function waitForController() {
+    if (navigator.serviceWorker.controller) return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      var done = false;
+      function finish(value) {
+        if (done) return;
+        done = true;
+        resolve(value);
+      }
+      navigator.serviceWorker.addEventListener('controllerchange', function () { finish(true); }, { once: true });
+      window.setTimeout(function () { finish(Boolean(navigator.serviceWorker.controller)); }, 1500);
+    });
+  }
+
+  async function selfCheck(apiUrl, apiKey) {
+    try {
+      var response = await fetch(apiUrl + '/models', {
+        headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!response.ok) return false;
+      var body = await response.json();
+      return Boolean(body && body.object === 'list' && Array.isArray(body.data));
     } catch (err) {
-      state.health = 'bad';
+      return false;
     }
-    renderHealth();
+  }
+
+  async function startLocalServer() {
+    state.status = 'starting';
+    render();
+    if (!('serviceWorker' in navigator)) {
+      state.status = 'unsupported';
+      render();
+      return;
+    }
+    var instance = loadOrCreateInstance();
+    state.apiUrl = window.location.origin + '/get-ai/u/' + instance.id + '/v1';
+    state.apiKey = instance.key;
+
+    var registration;
+    try {
+      registration = await navigator.serviceWorker.register('/get-ai/sw.js', { scope: '/get-ai' });
+      await navigator.serviceWorker.ready;
+    } catch (err) {
+      state.status = 'swFailed';
+      render();
+      return;
+    }
+    await waitForController();
+    var worker = navigator.serviceWorker.controller || registration.active;
+    if (!worker) {
+      state.status = 'swFailed';
+      render();
+      return;
+    }
+    var saved = await sendConfig(worker, instance);
+    if (!saved) {
+      state.status = 'swFailed';
+      render();
+      return;
+    }
+    var ok = await selfCheck(state.apiUrl, state.apiKey);
+    if (!ok) {
+      if (!navigator.serviceWorker.controller) {
+        try {
+          if (!sessionStorage.getItem(RELOAD_FLAG)) {
+            sessionStorage.setItem(RELOAD_FLAG, '1');
+            window.location.reload();
+            return;
+          }
+        } catch (err) {}
+      }
+      state.status = 'serverFailed';
+      render();
+      return;
+    }
+    try { sessionStorage.removeItem(RELOAD_FLAG); } catch (err) {}
+    state.status = 'ready';
+    render();
   }
 
   function init() {
-    state.lang = detectLang();
-    try { state.apiKey = localStorage.getItem(KEY_STORE) || ''; } catch (err) { state.apiKey = ''; }
-    el('api-url').textContent = apiBase;
-    el('api-key').value = state.apiKey;
+    if (window.location.pathname !== '/get-ai' && window.location.pathname !== '/get-ai/') {
+      window.location.replace('/get-ai');
+      return;
+    }
+    var pathname = window.location.pathname;
+    if (pathname === '/get-ai/') window.history.replaceState(null, '', '/get-ai');
 
+    state.lang = detectLang();
     el('lang-en').addEventListener('click', function () {
       state.lang = 'en';
-      try { localStorage.setItem(LANG_STORE, 'en'); } catch (err) {}
+      try { localStorage.setItem('petros.local.lang', 'en'); } catch (err) {}
       applyLanguage();
     });
     el('lang-fa').addEventListener('click', function () {
       state.lang = 'fa';
-      try { localStorage.setItem(LANG_STORE, 'fa'); } catch (err) {}
+      try { localStorage.setItem('petros.local.lang', 'fa'); } catch (err) {}
       applyLanguage();
     });
-
-    el('copy-url').addEventListener('click', function () { copyText(apiBase); });
-    el('copy-key').addEventListener('click', function () {
-      var key = state.apiKey.trim();
-      if (!key) { toast(t('testMissing'), true); return; }
-      copyText(key);
-    });
-    el('toggle-key').addEventListener('click', function () {
-      state.showKey = !state.showKey;
-      renderKeyVisibility();
-    });
-    el('api-key').addEventListener('input', function () {
-      state.apiKey = el('api-key').value;
-      saveKey();
-      state.test = null;
-      state.models = [];
-      renderStatus();
-      renderModels();
-      renderSnippet();
-    });
-
-    el('reveal-btn').addEventListener('click', revealKey);
-    el('admin-token').addEventListener('keydown', function (event) {
-      if (event.key === 'Enter') { event.preventDefault(); revealKey(); }
-    });
-    el('test-btn').addEventListener('click', testConnection);
-
-    document.querySelectorAll('.tab').forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        state.snippet = tab.getAttribute('data-snippet') || 'curl';
-        renderSnippet();
-      });
-    });
-    el('copy-snippet').addEventListener('click', function () {
-      copyText(buildSnippet(state.snippet));
-    });
+    el('copy-url').addEventListener('click', function () { copyText(state.apiUrl); });
+    el('copy-key').addEventListener('click', function () { copyText(state.apiKey); });
 
     applyLanguage();
-    checkHealth();
-    if (state.apiKey.trim()) testConnection();
+    startLocalServer();
   }
 
   init();

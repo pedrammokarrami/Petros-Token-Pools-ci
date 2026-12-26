@@ -1,4 +1,4 @@
-"""Bilingual connection page (Persian/English) and its operator endpoint."""
+"""The /get-ai local server page, its service worker and operator endpoint."""
 
 from __future__ import annotations
 
@@ -7,30 +7,57 @@ from typing import Any
 from conftest import ADMIN, API_KEY
 
 
-def test_connect_page_is_served_bilingual_and_secret_free(stub: Any, api: Any) -> None:
+def test_get_ai_page_is_served_minimal_bilingual_and_secret_free(stub: Any, api: Any) -> None:
     with api.open() as client:
-        for path in ("/get-ai", "/get-ai/", "/connect", "/connect/", "/connect/get-ai", "/connect/get-ai/"):
+        for path in ("/get-ai", "/get-ai/"):
             response = client.get(path)
             assert response.status_code == 200, response.text
             assert response.headers["content-type"].startswith("text/html")
             assert response.headers.get("cache-control") == "no-store"
             text = response.text
             assert "Petros Token Pools" in text
-            assert 'data-i18n="title"' in text
-            assert "اتصال" in text
-            assert "/admin/connect" in text
-            assert "petros.connect.key" in text
+            assert 'id="local-url"' in text
+            assert 'id="local-key"' in text
+            assert "/get-ai/sw.js" in text
+            assert "pk_local_" in text
+            assert "Your local Petros server" in text
+            assert "سرور لوکال" in text
+            assert 'id="admin-token"' not in text
+            assert "/admin/connect" not in text
             assert API_KEY not in text
             assert "admin-test-token-0001" not in text
 
 
-def test_root_serves_the_connect_page_to_browsers_and_json_to_api_clients(stub: Any, api: Any) -> None:
+def test_connect_paths_redirect_to_get_ai(stub: Any, api: Any) -> None:
+    with api.open() as client:
+        for path in ("/connect", "/connect/", "/connect/get-ai", "/connect/get-ai/"):
+            response = client.get(path, follow_redirects=False)
+            assert response.status_code == 308
+            assert response.headers.get("location") == "/get-ai"
+
+
+def test_get_ai_service_worker_is_served_with_scope_header(stub: Any, api: Any) -> None:
+    with api.open() as client:
+        response = client.get("/get-ai/sw.js")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/javascript")
+        assert response.headers.get("service-worker-allowed") == "/get-ai"
+        assert response.headers.get("cache-control") == "no-cache"
+        text = response.text
+        assert "petros-local-config" in text
+        assert "/get-ai/u/" in text
+        assert "chat/completions" in text
+        assert "petros-auto" in text
+        assert API_KEY not in text
+
+
+def test_root_serves_the_local_page_to_browsers_and_json_to_api_clients(stub: Any, api: Any) -> None:
     with api.open() as client:
         browser = client.get("/", headers={"Accept": "text/html,application/xhtml+xml"})
         assert browser.status_code == 200
         assert browser.headers["content-type"].startswith("text/html")
         assert "accept" in browser.headers.get("vary", "").lower()
-        assert "Petros Token Pools" in browser.text
+        assert 'id="local-url"' in browser.text
 
         api_client = client.get("/")
         assert api_client.status_code == 200
@@ -86,5 +113,6 @@ def test_connect_routes_stay_out_of_the_public_openapi_schema(stub: Any, api: An
     with api.open() as client:
         schema = client.get("/v1/openapi.json").json()
         assert "/get-ai" not in schema["paths"]
+        assert "/get-ai/sw.js" not in schema["paths"]
         assert "/connect" not in schema["paths"]
         assert "/admin/connect" not in schema["paths"]
