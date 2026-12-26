@@ -228,8 +228,8 @@ def main() -> int:
         )
         status, body, _ = http("GET", app1.base + "/v1/models")
         require(
-            status == 401 and body.get("error", {}).get("code") == "invalid_api_key",
-            "/v1/models refuses a request without an API key (401 invalid_api_key)",
+            status == 200 and isinstance(body, dict) and body.get("object") == "list",
+            "/v1/models answers without an API key on the open gateway",
         )
         status, body, _ = http("GET", app1.base + "/v1/models", headers=auth)
         ids = [item.get("id") for item in body.get("data", [])] if isinstance(body, dict) else []
