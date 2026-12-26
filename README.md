@@ -55,7 +55,8 @@ needs only this API.
 - **Provider pool** (`app/providers.py`, `app/pool.py`): DeepSeek, NVIDIA,
   Google Gemini and OpenRouter plus keyless free sites and routers (Pollinations
   classic, DuckDuckGo AI Chat, AI Horde, AIFreeForever), the keyed Pollinations
-  gateway and an optional free OpenAI-compatible gateway, all behind one
+  gateway, the freecode.sh coding API and an optional free OpenAI-compatible
+  gateway, all behind one
   interface. Automatic
   provider selection on `petros-auto`, real failover before the first byte,
   per-model circuit breakers with cooldown and recovery (honoring upstream
@@ -63,7 +64,8 @@ needs only this API.
   exhausted free site for the next one, provider timeouts and rate-limit
   handling, and a registry that is extensible without changing the
   architecture (`docs/PROVIDERS.md`). One customer API key can therefore draw
-  its daily free answers from several free sites in turn.
+  its daily free answers from several free sites in turn. A named model that
+  fails is switched to the auto chain instead of ending the request.
 - **No duplicate work on retry**: distinct candidate chain (one call per
   model), optional `Idempotency-Key` replay for non-streaming requests,
   request/response deduplication across retries.
@@ -150,9 +152,11 @@ Raw `fetch`, cURL and Python `httpx` examples are in
   `qwen/qwen4-35b-a3b`, `poolside/laguna-xs-2.1`,
   `thinkingmachines/inkling-2-small`), the configured DeepSeek model
   (`deepseek-flash` by default), the Gemini and OpenRouter models when their
-  keys are set, and the keyless free sites that are enabled
+  keys are set, the keyless free sites that are enabled
   (`openai-fast` on Pollinations, `gpt-4o-mini` on DuckDuckGo AI Chat,
-  `aihorde-auto` on AI Horde, `gpt-6-3-astra` on AIFreeForever).
+  `aihorde-auto` on AI Horde, `gpt-6-3-astra` on AIFreeForever), and the
+  freecode.sh coding models (`free`, `muse-ember`, `gpt-astra`, `ergo`,
+  `gemini-neon`) when `PETROS_FREECODE_API_KEY` is set.
 
 No provider or model is marked verified without a real call. Live health is
 tracked per request and per model (circuit state) and shown only on the
@@ -201,10 +205,11 @@ All settings are environment variables (`PETROS_*`); see
 | `PETROS_POLLINATIONS_ENABLED`, `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_AIHORDE_ENABLED`, `PETROS_AIFREE_ENABLED` | Keyless free sites and routers (no provider key). Pollinations, DuckDuckGo and AI Horde are on by default; AIFreeForever is off by default |
 | `PETROS_POLLINATIONS_TOKEN` | Optional free token: unlocks the Pollinations gateway (`pollinations_gateway`) |
 | `PETROS_FREE_GATEWAY_BASE`, `PETROS_FREE_GATEWAY_API_KEY` | Optional free OpenAI-compatible gateway (for example a local router on `http://127.0.0.1:18900/v1`) |
+| `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_MODELS` | freecode.sh (free AI coding agent) through its OpenAI-compatible API (`https://freecode.sh/api/v1`); enabled only when a key is set, and coding tasks prefer it as router model and route target |
 | `PETROS_PROVIDER_DAILY_REQUESTS`, `PETROS_PROVIDER_DAILY_TOKENS` | Per-provider daily limits for the UTC day, `name=count` pairs (for example `pollinations=50,duckduckgo=200`). Exhausted providers are skipped and the next one answers |
 | `PETROS_REDIS_URL` | Persistent state; Compose provides a Redis service |
-| `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_API_KEY`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS` | GrexLabs first-model router for `petros-auto`: a keyless free GrexLabs model (`https://www.grexlabs.in/api/v1`, default `deepseek/deepseek-v4:free`) is prompted to pick the best eligible Petros model per task before routing; failures fall back to the provider order |
-| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`: no-login routers first, keyed providers as fallbacks) |
+| `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_API_KEY`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS`, `PETROS_ROUTER_FALLBACK_MODELS`, `PETROS_ROUTER_CHAIN` | First-model router for `petros-auto`: a keyless GrexLabs model (`https://www.grexlabs.in/api/v1`, default `deepseek/deepseek-v4:free`) is prompted to pick the best eligible Petros model per task before routing. The router is a chain — if a router model fails for any reason the next one is asked (same-base fallback models, freecode.sh first for coding when configured, configured gateways, explicit `PETROS_ROUTER_CHAIN` sources); only when every router model fails does the provider order take over |
+| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`: no-login routers first, keyed providers as fallbacks) |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | Per-API-key rate limit (0 = unlimited) |
 | `PETROS_*_USD_PER_1M` | Optional real token rates for the recorded cost (defaults 0.0 = free tier) |
 

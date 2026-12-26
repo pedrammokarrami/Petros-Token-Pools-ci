@@ -154,6 +154,145 @@ def test_router_invalid_choice_falls_back_to_existing_provider_order(stub: Any, 
         assert router["selected_model"] == ""
 
 
+def test_router_switches_to_the_next_router_model_when_one_fails(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_ROUTER_ENABLED="true",
+        PETROS_PROVIDER_ORDER="deepseek,nvidia",
+        PETROS_ROUTER_FALLBACK_MODELS="backup/model:free",
+    ) as client:
+        stub.queue("router", {"mode": "error", "status": 429, "message": "rate limited"})
+        stub.queue("router", {"content": json.dumps({"model": CHOSEN, "reason": "best for code"})})
+        stub.queue("nvidia", {"content": "answered by nvidia"})
+        response = _chat(
+            client, messages=[{"role": "user", "content": "Write a Python function and debug it."}]
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["provider"] == "nvidia"
+        router = body["petros"]["router"]
+        assert router["fallback"] is False
+        assert router["provider"] == "grexlabs"
+        assert router["model"] == "backup/model:free"
+        assert router["attempts"] == 2
+        assert router["tried"][0]["model"] == "deepseek/deepseek-v4:free"
+        assert router["tried"][0]["error_class"] == "rate_limited"
+        router_requests = [item for item in stub.requests if item["provider"] == "router"]
+        assert [item["body"]["model"] for item in router_requests] == [
+            "deepseek/deepseek-v4:free",
+            "backup/model:free",
+        ]
+
+
+def test_router_falls_back_to_provider_order_when_every_router_model_fails(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_ROUTER_ENABLED="true",
+        PETROS_PROVIDER_ORDER="deepseek,nvidia",
+        PETROS_ROUTER_FALLBACK_MODELS="backup/model:free",
+    ) as client:
+        stub.queue("router", {"mode": "error", "status": 503, "message": "down"})
+        stub.queue("router", {"mode": "error", "status": 500, "message": "still down"})
+        stub.queue("deepseek", {"content": "fallback answer"})
+        response = _chat(client)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["provider"] == "deepseek"
+        router = body["petros"]["router"]
+        assert router["fallback"] is True
+        assert router["attempts"] == 2
+        assert [item["error_class"] for item in router["tried"]] == [
+            "server_error",
+            "server_error",
+        ]
+        assert [item["provider"] for item in stub.requests] == ["router", "router", "deepseek"]
+
+
+def test_coding_uses_freecode_router_first_and_switches_when_it_fails(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_ROUTER_ENABLED="true",
+        PETROS_PROVIDER_ORDER="deepseek,nvidia",
+        PETROS_FREECODE_API_KEY="fc-test-key-0001",
+    ) as client:
+        stub.queue("freecode", {"mode": "error", "status": 503, "message": "freecode down"})
+        stub.queue("router", {"content": json.dumps({"model": CHOSEN, "reason": "best for code"})})
+        stub.queue("nvidia", {"content": "answered"})
+        response = _chat(
+            client,
+            messages=[{"role": "user", "content": "Refactor this Python function and fix the bug."}],
+        )
+        assert response.status_code == 200, response.text
+        router = response.json()["petros"]["router"]
+        assert router["fallback"] is False
+        assert router["attempts"] == 2
+        assert router["tried"][0] == {
+            "provider": "freecode",
+            "model": "free",
+            "error_class": "server_error",
+            "status": 503,
+        }
+        assert router["provider"] == "grexlabs"
+        assert [item["provider"] for item in stub.requests] == ["freecode", "router", "nvidia"]
+        first = stub.requests[0]
+        assert first["path"] == "/freecode/chat/completions"
+        assert first["authorization"] == "Bearer fc-test-key-0001"
+        assert first["body"]["model"] == "free"
+
+
+def test_freecode_model_is_offered_and_chosen_for_coding(stub: Any, api: Any) -> None:
+    with api.open(
+        PETROS_ROUTER_ENABLED="true",
+        PETROS_PROVIDER_ORDER="freecode,deepseek,nvidia",
+        PETROS_FREECODE_API_KEY="fc-test-key-0001",
+    ) as client:
+        stub.queue("freecode", {"content": json.dumps({"model": "free", "reason": "coding model"})})
+        stub.queue("freecode", {"content": "the code answer"})
+        response = _chat(
+            client,
+            messages=[{"role": "user", "content": "Write a JavaScript function for this component."}],
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["provider"] == "freecode"
+        assert body["model"] == "free"
+        assert body["choices"][0]["message"]["content"] == "the code answer"
+        router_request = stub.requests[0]
+        assert router_request["provider"] == "freecode"
+        system_prompt = router_request["body"]["messages"][0]["content"]
+        assert "freecode.sh" in system_prompt
+        prompt = router_request["body"]["messages"][1]["content"]
+        assert "provider: freecode" in prompt
+        provider_call = stub.requests[1]
+        assert provider_call["path"] == "/freecode/chat/completions"
+        assert provider_call["authorization"] == "Bearer fc-test-key-0001"
+        assert provider_call["body"]["model"] == "free"
+
+
+def test_router_chain_entry_adds_a_named_router_source(stub: Any, api: Any) -> None:
+    with api.open(
+        PETROS_ROUTER_ENABLED="true",
+        PETROS_PROVIDER_ORDER="deepseek,nvidia",
+        PETROS_ROUTER_CHAIN="router=" + stub.router_base + "|alt-router-model",
+    ) as client:
+        stub.queue("router", {"mode": "error", "status": 500, "message": "primary router down"})
+        stub.queue("router", {"content": json.dumps({"model": CHOSEN, "reason": "coding"})})
+        stub.queue("nvidia", {"content": "answered"})
+        response = _chat(client)
+        assert response.status_code == 200, response.text
+        router = response.json()["petros"]["router"]
+        assert router["fallback"] is False
+        assert router["attempts"] == 2
+        assert router["model"] == "alt-router-model"
+        assert [item["body"]["model"] for item in stub.requests if item["provider"] == "router"] == [
+            "deepseek/deepseek-v4:free",
+            "alt-router-model",
+        ]
+
+
 def test_explicit_model_bypasses_router(stub: Any, api: Any) -> None:
     with api.open(PETROS_ROUTER_ENABLED="true", PETROS_PROVIDER_ORDER="deepseek,nvidia") as client:
         stub.queue("deepseek", {"content": "direct answer"})

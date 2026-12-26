@@ -544,33 +544,24 @@ function parseRouterChoice(content, allowed) {
   return { model: '', reason: reason };
 }
 
-async function selectRouter(ctx) {
-  var started = Date.now();
-  var meta = {
-    provider: 'grexlabs',
-    model: GREX_ROUTER_MODEL,
-    selected_model: '',
-    selected_provider: '',
-    reason: '',
-    elapsed_ms: 0,
-    fallback: true,
-    error_class: ''
-  };
-  var allowed = [POLLINATIONS_MODEL, GREX_MODEL];
+async function askRouter(source, prompt, allowed) {
   var payload = {
-    model: GREX_ROUTER_MODEL,
+    model: source.model,
     messages: [
       { role: 'system', content: ROUTER_PROMPT },
-      { role: 'user', content: buildRouterPrompt(ctx, allowed) }
+      { role: 'user', content: prompt }
     ],
     temperature: 0,
     max_tokens: 180,
     stream: false
   };
+  if (source.extra) {
+    Object.keys(source.extra).forEach(function (key) { payload[key] = source.extra[key]; });
+  }
   var response;
   try {
     response = await fetchWithTimeout(
-      GREX_BASE + '/chat/completions',
+      source.url,
       {
         method: 'POST',
         mode: 'cors',
@@ -581,34 +572,95 @@ async function selectRouter(ctx) {
       ROUTER_TIMEOUT_MS
     );
   } catch (err) {
-    meta.elapsed_ms = Date.now() - started;
-    meta.error_class = err && err.name === 'AbortError' ? 'timeout' : 'network';
-    return { selected: '', meta: meta };
+    return {
+      model: '',
+      reason: '',
+      error_class: err && err.name === 'AbortError' ? 'timeout' : 'network',
+      status: 0
+    };
   }
   if (!response.ok) {
-    meta.elapsed_ms = Date.now() - started;
-    meta.error_class = response.status === 429
-      ? 'rate_limited'
-      : (response.status >= 500 ? 'server_error' : 'http_error');
-    return { selected: '', meta: meta };
+    return {
+      model: '',
+      reason: '',
+      error_class: response.status === 429
+        ? 'rate_limited'
+        : (response.status >= 500 ? 'server_error' : 'http_error'),
+      status: response.status
+    };
   }
   var data = null;
   try { data = await response.json(); } catch (err) { data = null; }
   var choice = data && Array.isArray(data.choices) && data.choices[0] ? data.choices[0] : null;
   var content = choice && choice.message ? contentText(choice.message.content) : '';
   var parsed = parseRouterChoice(content, allowed);
-  meta.elapsed_ms = Date.now() - started;
   if (!parsed.model) {
-    meta.reason = parsed.reason || '';
-    meta.error_class = 'invalid_choice';
-    return { selected: '', meta: meta };
+    return {
+      model: '',
+      reason: parsed.reason || '',
+      error_class: 'invalid_choice',
+      status: response.status
+    };
   }
-  meta.selected_model = parsed.model;
-  meta.selected_provider = parsed.model === POLLINATIONS_MODEL ? 'pollinations' : 'grexlabs';
-  meta.reason = parsed.reason || '';
-  meta.fallback = false;
-  meta.error_class = '';
-  return { selected: parsed.model, meta: meta };
+  return { model: parsed.model, reason: parsed.reason || '', error_class: '', status: response.status };
+}
+
+async function selectRouter(ctx) {
+  var started = Date.now();
+  var meta = {
+    provider: 'grexlabs',
+    model: GREX_ROUTER_MODEL,
+    selected_model: '',
+    selected_provider: '',
+    reason: '',
+    elapsed_ms: 0,
+    fallback: true,
+    error_class: '',
+    attempts: 0,
+    tried: []
+  };
+  var allowed = [POLLINATIONS_MODEL, GREX_MODEL];
+  var prompt = buildRouterPrompt(ctx, allowed);
+  var sources = [
+    {
+      provider: 'grexlabs',
+      model: GREX_ROUTER_MODEL,
+      url: GREX_BASE + '/chat/completions',
+      extra: {}
+    },
+    {
+      provider: 'pollinations',
+      model: POLLINATIONS_MODEL,
+      url: POLLINATIONS_BASE + '/openai',
+      extra: { private: true, referrer: 'petros-local' }
+    }
+  ];
+  for (var i = 0; i < sources.length; i++) {
+    var source = sources[i];
+    meta.attempts += 1;
+    var choice = await askRouter(source, prompt, allowed);
+    if (choice.model) {
+      meta.provider = source.provider;
+      meta.model = source.model;
+      meta.selected_model = choice.model;
+      meta.selected_provider = choice.model === POLLINATIONS_MODEL ? 'pollinations' : 'grexlabs';
+      meta.reason = choice.reason || '';
+      meta.fallback = false;
+      meta.error_class = '';
+      meta.elapsed_ms = Date.now() - started;
+      return { selected: choice.model, meta: meta };
+    }
+    meta.tried.push({
+      provider: source.provider,
+      model: source.model,
+      error_class: choice.error_class || 'router_failed',
+      status: choice.status || 0
+    });
+    meta.error_class = choice.error_class || 'router_failed';
+    if (choice.reason) meta.reason = choice.reason;
+  }
+  meta.elapsed_ms = Date.now() - started;
+  return { selected: '', meta: meta };
 }
 
 function completionBody(result, streaming) {

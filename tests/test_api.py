@@ -303,7 +303,7 @@ def test_all_providers_failing_returns_sanitized_openai_error(stub: Any, api: An
         assert admin["recent"][-1]["success"] is False
 
 
-def test_explicit_model_auth_failure_is_sanitized_and_opens_provider_circuit(
+def test_explicit_model_auth_failure_is_sanitized_opens_circuit_and_fails_over(
     stub: Any, api: Any
 ) -> None:
     stub.queue(
@@ -316,17 +316,51 @@ def test_explicit_model_auth_failure_is_sanitized_and_opens_provider_circuit(
     )
     with api.open() as client:
         response = _chat(client, model="deepseek-flash")
-        assert response.status_code == 502, response.text
+        assert response.status_code == 200, response.text
         assert "****0001" not in response.text
         assert DEEPSEEK_KEY not in response.text
-        assert response.json()["error"]["code"] == "upstream_error"
-        assert stub.providers_requested() == ["deepseek"]
+        body = response.json()
+        assert body["petros"]["requested_model"] == "deepseek-flash"
+        assert body["petros"]["provider"] == "nvidia"
+        assert body["petros"]["failover_from"] == ["deepseek:deepseek-flash"]
+        assert stub.providers_requested() == ["deepseek", "nvidia"]
         health = client.get("/admin/health", headers=ADMIN).json()
         providers = {item["provider"]: item for item in health["providers"]}
         assert providers["deepseek"]["circuit_open_until"] > time.time()
         assert providers["deepseek"]["last_error_class"] == "auth"
         models = {item["model"]: item for item in providers["deepseek"]["models"]}
         assert models["deepseek-flash"]["status"] == "unavailable"
+
+
+def test_explicit_model_switches_model_when_the_named_one_fails(stub: Any, api: Any) -> None:
+    stub.queue("deepseek", {"mode": "error", "status": 402, "message": "balance too low"})
+    with api.open(PETROS_PROVIDER_ORDER="deepseek,nvidia") as client:
+        response = _chat(client, model="deepseek-flash")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["requested_model"] == "deepseek-flash"
+        assert body["petros"]["provider"] == "nvidia"
+        assert body["petros"]["failover_from"] == ["deepseek:deepseek-flash"]
+        assert [item["provider"] for item in stub.requests] == ["deepseek", "nvidia"]
+
+
+def test_explicit_model_all_models_failing_is_a_sanitized_502(stub: Any, api: Any) -> None:
+    stub.queue(
+        "deepseek",
+        {
+            "mode": "error",
+            "status": 401,
+            "body": {"error": {"message": "Authentication Fails, Your api key: ****0001 is invalid"}},
+        },
+    )
+    stub.queue("nvidia", {"mode": "error", "status": 503, "message": "nvidia is down"})
+    with api.open(PETROS_MAX_ATTEMPTS="2") as client:
+        response = _chat(client, model="deepseek-flash")
+        assert response.status_code == 502, response.text
+        assert "****0001" not in response.text
+        assert DEEPSEEK_KEY not in response.text
+        assert response.json()["error"]["code"] == "upstream_error"
+        assert stub.providers_requested() == ["deepseek", "nvidia"]
 
 
 def test_upstream_invalid_request_maps_to_400_without_failover(stub: Any, api: Any) -> None:
@@ -497,9 +531,9 @@ def test_health_root_and_openai_not_found(stub: Any, api: Any) -> None:
         assert body["status"] == "ok"
         assert body["service"] == "petros-token-pools"
         assert body["redis"] == "unavailable"
-        # 10 providers in the registry; with the test environment only the two
+        # 11 providers in the registry; with the test environment only the two
         # keyed providers (deepseek, nvidia) are configured.
-        assert body["providers"] == {"configured": 2, "total": 10}
+        assert body["providers"] == {"configured": 2, "total": 11}
         assert body["models"]["registered"] == 13
         assert "nvidia" not in health.text.lower()
         assert "deepseek" not in health.text.lower()

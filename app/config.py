@@ -74,6 +74,16 @@ class Settings(BaseSettings):
     free_gateway_timeout: float = 90.0
 
     # -- keyless free sites (no provider key; enabled by default) ---------
+    # freecode.sh (free AI coding agent): its OpenAI-compatible API lives at
+    # https://freecode.sh/api/v1 (GET /models and POST /chat/completions; it
+    # answers 401 without the account key). Model ids observed in freecode's
+    # own web client: free (DeepSeek 4.1 Flash), muse-ember, gpt-astra, ergo,
+    # gemini-neon. Enabled only when a key is set; coding tasks prefer it.
+    freecode_enabled: bool = True
+    freecode_base: str = "https://freecode.sh/api/v1"
+    freecode_api_key: str = ""
+    freecode_models: str = "free,muse-ember,gpt-astra,ergo,gemini-neon"
+    freecode_timeout: float = 90.0
     pollinations_enabled: bool = True
     pollinations_base: str = "https://text.pollinations.ai"
     pollinations_model: str = "openai-fast"
@@ -119,17 +129,27 @@ class Settings(BaseSettings):
     # How long a key that hit a limit rests when upstream sent no Retry-After.
     key_cooldown_seconds: float = 3600.0
 
-    # -- task router (GrexLabs keyless free model used first on petros-auto) --
+    # -- task router (first routing model used on petros-auto) -------------
+    # If a router model fails for any reason (network, timeout, HTTP error,
+    # rate limit, auth, balance, invalid choice) the next router model in the
+    # chain is asked before the request falls back to the provider order.
     router_enabled: bool = True
     router_base: str = "https://www.grexlabs.in/api/v1"
     router_model: str = "deepseek/deepseek-v4:free"
     router_api_key: str = ""  # optional; :free models are keyless
     router_timeout: float = 15.0
     router_max_tokens: int = 256
+    # Alternate router model ids on the same PETROS_ROUTER_BASE, tried in
+    # order after PETROS_ROUTER_MODEL when it fails (comma separated).
+    router_fallback_models: str = ""
+    # Extra router sources: ";" separated entries of
+    # "name=base|model" or "name=base|model|KEY_ENV_VAR" (the env var holds
+    # the key, so no secret sits inside the list).
+    router_chain: str = ""
 
     # -- routing ---------------------------------------------------------
     provider_order: str = (
-        "freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,"
+        "freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,"
         "aifreeforever,deepseek,nvidia,gemini,openrouter"
     )
     default_model: str = "petros-auto"
@@ -171,6 +191,8 @@ class Settings(BaseSettings):
     aihorde_output_usd_per_1m: float = 0.0
     freegateway_input_usd_per_1m: float = 0.0
     freegateway_output_usd_per_1m: float = 0.0
+    freecode_input_usd_per_1m: float = 0.0
+    freecode_output_usd_per_1m: float = 0.0
 
     @property
     def api_key_list(self) -> List[str]:

@@ -40,6 +40,7 @@ DUCKDUCKGO = "duckduckgo"
 AIFREE = "aifreeforever"
 AIHORDE = "aihorde"
 FREE_GATEWAY = "freegateway"
+FREE_CODE = "freecode"
 PROVIDER_NAMES: Tuple[str, ...] = (
     DEEPSEEK,
     NVIDIA,
@@ -51,6 +52,7 @@ PROVIDER_NAMES: Tuple[str, ...] = (
     AIFREE,
     AIHORDE,
     FREE_GATEWAY,
+    FREE_CODE,
 )
 
 # Browser-like User-Agent strings for the keyless sites that expect a browser.
@@ -1589,6 +1591,63 @@ class FreeGatewayProvider(OpenAICompatibleProvider):
         return configured_model_specs(FREE_GATEWAY, split_csv(self.settings.free_gateway_models))
 
 
+class FreeCodeProvider(OpenAICompatibleProvider):
+    """freecode.sh: the free AI coding agent's OpenAI-compatible API.
+
+    Its ``/api/v1`` routes (``GET /models``, ``POST /chat/completions``) answer
+    ``401 {"error":"unauthorized"}`` without the account key, so the provider
+    is configured only when a key is present. The model ids default to the ones
+    freecode's own web client names (``free``, ``muse-ember``, ``gpt-astra``,
+    ``ergo``, ``gemini-neon``); set ``PETROS_FREECODE_MODELS`` if the API uses a
+    different list. No live call is claimed for it here.
+    """
+
+    name = FREE_CODE
+    title = "freecode.sh"
+    endpoint = "/chat/completions"
+
+    @property
+    def key(self) -> str:
+        return (
+            (self.settings.freecode_api_key or "").strip()
+            or (os.environ.get("FREECODE_API_KEY") or "").strip()
+            or (os.environ.get("FREECODE_TOKEN") or "").strip()
+        )
+
+    @property
+    def base(self) -> str:
+        return (self.settings.freecode_base or "https://freecode.sh/api/v1").strip().rstrip("/")
+
+    @property
+    def key_present(self) -> bool:
+        return bool(self.key) or (self.keyring is not None and self.keyring.has_keys(self.name))
+
+    @property
+    def configured(self) -> bool:
+        if not self.settings.freecode_enabled or not self.base:
+            return False
+        if not self.key_present:
+            return False
+        return bool(split_csv(self.settings.freecode_models))
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.freecode_timeout)
+
+    def send_stream_options(self) -> bool:
+        return True
+
+    def models(self) -> List[ModelSpec]:
+        if not (self.settings.freecode_enabled and self.base and self.key_present):
+            return []
+        return configured_model_specs(
+            FREE_CODE,
+            split_csv(self.settings.freecode_models),
+            note="coding",
+            capabilities={"streaming": True, "coding": True},
+        )
+
+
 class AIHordeProvider(OpenAICompatibleProvider):
     """AI Horde text generation: keyless anonymous router (async submit + poll)."""
 
@@ -1895,4 +1954,5 @@ def build_providers(settings: Settings, client: httpx.AsyncClient) -> Dict[str, 
         AIFREE: AIFreeForeverProvider(settings, client),
         AIHORDE: AIHordeProvider(settings, client),
         FREE_GATEWAY: FreeGatewayProvider(settings, client),
+        FREE_CODE: FreeCodeProvider(settings, client),
     }

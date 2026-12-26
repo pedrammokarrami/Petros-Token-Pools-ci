@@ -37,6 +37,7 @@ KEY_PROVIDERS: Tuple[str, ...] = (
     "pollinations",
     "pollinations_gateway",
     "freegateway",
+    "freecode",
 )
 KEY_REFRESH_SECONDS = 1.0
 LAST_USED_WRITE_S = 60.0

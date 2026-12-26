@@ -41,7 +41,7 @@ supported.
 
 | Field | Type | Required | Rules |
 |---|---|---|---|
-| `model` | string | no | `petros-auto` (default) routes across configured providers with failover; a concrete model id from `/v1/models` uses exactly that model. Unknown model → `404 model_not_found` |
+| `model` | string | no | `petros-auto` (default) routes across configured providers with failover; a concrete model id from `/v1/models` is tried first and, if it fails for any reason, the pool switches to the auto chain (`petros.failover_from` lists it). Unknown model → `404 model_not_found` |
 | `messages` | array | yes | 1–100 entries with `role` in `system`, `developer`, `user`, `assistant` and content as a non-empty string or an array of content parts: `{"type":"text","text":...}` (or `input_text`), `{"type":"image_url","image_url":{"url":...}}` (http(s) or `data:image/...`), `{"type":"video_url","video_url":{"url":...}}` (http(s) or `data:video/...`), `{"type":"input_audio","input_audio":{"data":<base64>,"format":"wav"|"mp3"|...}}`. OpenAI-compatible providers receive the parts as sent; text-only sites (DuckDuckGo) get the text and AIFreeForever also gets the first data-URL image as its `file`. Media parts do not count toward `PETROS_MAX_INPUT_CHARS` (the request body limit `PETROS_MAX_REQUEST_BYTES` is 12 MiB by default) |
 | `temperature` | number | no | 0–2 |
 | `max_tokens` | integer | no | 1–`PETROS_MAX_TOKENS_CAP` (8192). Default `PETROS_DEFAULT_MAX_TOKENS` (1024) |
@@ -209,7 +209,7 @@ directly with the same header:
 ### Provider key rotation
 
 For every key-capable provider (`deepseek`, `nvidia`, `gemini`, `openrouter`,
-`pollinations`, `pollinations_gateway`, `freegateway`) the pool keeps an
+`pollinations`, `pollinations_gateway`, `freegateway`, `freecode`) the pool keeps an
 ordered ring: panel keys in the order added, then the environment key. The
 first usable key is used. When the upstream answers 429, 402 or 403, the
 key is marked exhausted until its cooldown ends (`Retry-After` when sent,

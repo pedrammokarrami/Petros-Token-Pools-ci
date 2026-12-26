@@ -45,7 +45,7 @@ from .providers import (
     parse_usage,
 )
 from .store import StateStore
-from .router import GrexLabsRouter
+from .router import ModelRouter
 from .utils import now_iso, redact_secrets
 
 log = logging.getLogger(__name__)
@@ -576,7 +576,7 @@ class ProviderPool:
         self.ledger = UsageLedger(settings, store)
         self.quota = DailyQuota(settings, store)
         self.keyring = ProviderKeyRing(settings, store)
-        self.router = GrexLabsRouter(settings, client)
+        self.router = ModelRouter(settings, client)
         self.providers = build_providers(settings, client)
         for provider in self.providers.values():
             provider.keyring = self.keyring
@@ -592,11 +592,15 @@ class ProviderPool:
             "providers_configured": len(self.configured_providers()),
         }
         if self.router.enabled:
-            auto_meta["router"] = {
+            router_meta: Dict[str, Any] = {
                 "provider": self.router.provider,
                 "model": self.router.model_name,
                 "mode": "first",
             }
+            chain = self.router.chain_meta()
+            if len(chain) > 1:
+                router_meta["chain"] = chain
+            auto_meta["router"] = router_meta
         items: List[Dict[str, Any]] = [
             {
                 "id": self.settings.default_model,
@@ -665,6 +669,46 @@ class ProviderPool:
             )
         return choices
 
+    async def _auto_chain(
+        self, state: Dict[str, Any], now: float, skipped: List[Dict[str, str]]
+    ) -> List[Dict[str, str]]:
+        """Candidates of ``petros-auto``: provider order, quota and circuits applied."""
+        candidates: List[Dict[str, str]] = []
+        for provider_name in self.settings.provider_order_list:
+            provider = self.providers[provider_name]
+            if not provider.configured:
+                skipped.append({"provider": provider_name, "reason": "not_configured"})
+                continue
+            if not self.keyring.available(
+                provider_name, provider.key, bool(getattr(provider, "keyless", False))
+            ):
+                skipped.append({"provider": provider_name, "reason": "keys_exhausted"})
+                continue
+            quota_reason = await self.quota.exhausted_reason(provider_name)
+            if quota_reason:
+                skipped.append(
+                    {
+                        "provider": provider_name,
+                        "reason": "daily_quota",
+                        "quota": quota_reason,
+                    }
+                )
+                continue
+            for model_id in provider.routes():
+                if self.health.eligible(state, provider_name, model_id, now):
+                    candidates.append({"provider": provider_name, "model": model_id})
+                else:
+                    entry = self.health.peek(state, provider_name, model_id)
+                    skipped.append(
+                        {
+                            "provider": provider_name,
+                            "model": model_id,
+                            "reason": "circuit_open",
+                            "error_class": str(entry.get("error_class") or ""),
+                        }
+                    )
+        return candidates
+
     async def _plan_internal(
         self,
         requested_model: str,
@@ -675,43 +719,10 @@ class ProviderPool:
         model = (requested_model or self.settings.default_model).strip() or self.settings.default_model
         state = await self.health.load()
         now = time.time()
-        candidates: List[Dict[str, str]] = []
         skipped: List[Dict[str, str]] = []
+        max_attempts = max(1, int(self.settings.max_attempts))
         if model == self.settings.default_model:
-            for provider_name in self.settings.provider_order_list:
-                provider = self.providers[provider_name]
-                if not provider.configured:
-                    skipped.append({"provider": provider_name, "reason": "not_configured"})
-                    continue
-                if not self.keyring.available(
-                    provider_name, provider.key, bool(getattr(provider, "keyless", False))
-                ):
-                    skipped.append({"provider": provider_name, "reason": "keys_exhausted"})
-                    continue
-                quota_reason = await self.quota.exhausted_reason(provider_name)
-                if quota_reason:
-                    skipped.append(
-                        {
-                            "provider": provider_name,
-                            "reason": "daily_quota",
-                            "quota": quota_reason,
-                        }
-                    )
-                    continue
-                for model_id in provider.routes():
-                    if self.health.eligible(state, provider_name, model_id, now):
-                        candidates.append({"provider": provider_name, "model": model_id})
-                    else:
-                        entry = self.health.peek(state, provider_name, model_id)
-                        skipped.append(
-                            {
-                                "provider": provider_name,
-                                "model": model_id,
-                                "reason": "circuit_open",
-                                "error_class": str(entry.get("error_class") or ""),
-                            }
-                        )
-            max_attempts = max(1, int(self.settings.max_attempts))
+            candidates = await self._auto_chain(state, now, skipped)
             router_meta: Optional[Dict[str, Any]] = None
             if messages is not None and self.router.enabled and candidates:
                 decision = await self.router.select(
@@ -775,8 +786,19 @@ class ProviderPool:
                 error_type="rate_limit_error",
                 retry_after=seconds_until_utc_midnight(),
             )
-        # An explicitly named model is attempted once, even when its circuit is open.
-        return [{"provider": provider_name, "model": model}], skipped, None
+        # The named model is attempted first, even when its circuit is open.
+        # If it fails for any reason the pool fails over to the auto chain (the
+        # provider order petros-auto uses) so the request is not lost.
+        explicit = [{"provider": provider_name, "model": model}]
+        fallbacks = await self._auto_chain(state, now, [])
+        chain = explicit + [
+            candidate
+            for candidate in fallbacks
+            if not (
+                candidate["provider"] == provider_name and candidate["model"] == model
+            )
+        ]
+        return chain[:max_attempts], skipped, None
 
     async def plan(self, requested_model: str) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
         candidates, skipped, _router = await self._plan_internal(requested_model)

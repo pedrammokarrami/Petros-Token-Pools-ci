@@ -4,7 +4,7 @@
 
 - `petros-auto` (default model) builds a candidate chain from
   `PETROS_PROVIDER_ORDER` (default
-  `freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`):
+  `freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`):
   each configured provider contributes its routing models in its own preference
   order (NVIDIA: verified models with visible text first, then by measured
   latency; Gemini: the configured model list in order). No-login/free routers
@@ -12,10 +12,17 @@
   fallbacks. Models whose circuit is
   open are skipped, and so is any provider whose daily quota is used up.
   The chain is capped at `PETROS_MAX_ATTEMPTS`.
-- A concrete model id from `GET /v1/models` is attempted once with its own
-  provider, even if its circuit is open; no other model is silently
-  substituted. If that provider's daily quota is used up it answers `429
-  daily_quota_exceeded` with a `Retry-After` until the UTC daily reset.
+- A concrete model id from `GET /v1/models` is attempted first with its own
+  provider, even if its circuit is open. If that attempt fails for any reason
+  (balance, auth, rate limit, timeout, server error, empty answer) the request
+  is **not** lost: the pool switches to the other candidates of the auto chain
+  (the same provider order `petros-auto` uses) and the response records the
+  original id in `petros.requested_model` and the switched models in
+  `petros.failover_from`. Request-side errors (`invalid_request`,
+  `content_blocked`) still stop immediately. Unknown model ids are `404
+  model_not_found`; a provider whose daily quota is used up answers `429
+  daily_quota_exceeded` with a `Retry-After` until the UTC daily reset before
+  any upstream call is made.
 - Failover is real: a connection error, timeout, HTTP error or classified
   failure moves to the next candidate before any byte is sent to the client.
   Request-side errors (`invalid_request`, `content_blocked`) stop immediately.
@@ -37,7 +44,7 @@
   - after the cooldown the model is eligible again (half-open probe); a
     success resets failures and closes the circuit.
 
-## GrexLabs first-model router
+## First-model router and router-model failover
 
 `petros-auto` first asks a keyless GrexLabs free model
 (`https://www.grexlabs.in/api/v1`, default model `deepseek/deepseek-v4:free`)
@@ -45,25 +52,52 @@ to select the best currently eligible Petros model for the request:
 
 - The router call is the first API call of every `petros-auto` run. It receives
   the allowed models (ids, providers, capabilities and registry notes) plus the
-  task signal (latest user text, image/video/audio flags, tools and tool names)
-  and a strict prompt forcing it to classify the task and choose the strongest
-  suitable model — never merely the first listed one — returning only
+  task signal (latest user text, coding flag, image/video/audio flags, tools and
+  tool names) and a strict prompt forcing it to classify the task and choose the
+  strongest suitable model — never merely the first listed one — returning only
   `{"model":"<exact id>","reason":"..."}`.
 - The selected model is moved to the front of the Petros candidate chain; the
   normal provider order remains as failover if it fails.
-- Router failures, rate limits (e.g. GrexLabs 429), timeouts or invalid choices
-  fall back silently to the existing provider order; the response `petros.router`
-  object records the router provider/model, selected model, reason, elapsed time,
-  fallback flag and error class. Explicit (non-`petros-auto`) model requests
-  bypass the router and use their exact model.
+- **The router is a chain of models, not one model.** If a router model fails
+  for any reason — network error, timeout, HTTP error, rate limit, auth,
+  balance, an empty answer or an invalid choice — the next router model is
+  asked before anything else. The chain is, in order:
+  1. `PETROS_ROUTER_BASE` / `PETROS_ROUTER_MODEL` (GrexLabs primary);
+  2. `PETROS_ROUTER_FALLBACK_MODELS` — alternate model ids on the same base;
+  3. freecode.sh (`PETROS_FREECODE_BASE`, model `PETROS_FREECODE_MODELS`[0])
+     when `PETROS_FREECODE_API_KEY` (or a panel key) is set; for coding tasks
+     this source is moved to the front of the chain;
+  4. `PETROS_ROUTER_CHAIN` entries, `;`-separated `name=base|model` or
+     `name=base|model|KEY_ENV_VAR`;
+  5. router sources from the configured providers: the Pollinations gateway
+     when `PETROS_POLLINATIONS_TOKEN` is set, Pollinations classic when
+     `PETROS_POLLINATIONS_ENABLED=true`, and the free gateway when
+     `PETROS_FREE_GATEWAY_BASE` is set.
+- Coding tasks are detected from tools or code wording (`TASK_SIGNAL.is_coding`).
+  The router prompt tells the routing model to choose a `provider: freecode`
+  model for coding when one is listed, and freecode.sh is also the first router
+  model tried for those tasks.
+- Only when every router model fails does the request fall back to the existing
+  provider order. The whole router chain shares two `PETROS_ROUTER_TIMEOUT`
+  budgets, so a slow router model never starves the request. The response
+  `petros.router` object records the router
+  provider/model that answered (or the primary when all failed), selected model,
+  reason, elapsed time, fallback flag, error class, `attempts` and the `tried`
+  list of every router model that failed with its error class.
+- Explicit (non-`petros-auto`) model requests bypass the router and use their
+  exact model first; if that model fails, the pool switches to the auto chain.
 - Configuration: `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`,
   `PETROS_ROUTER_MODEL`, optional `PETROS_ROUTER_API_KEY` (free `:free` models
-  are keyless), `PETROS_ROUTER_TIMEOUT` and `PETROS_ROUTER_MAX_TOKENS`.
+  are keyless), `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS`,
+  `PETROS_ROUTER_FALLBACK_MODELS` and `PETROS_ROUTER_CHAIN`. The browser-side
+  local server (`/get-ai/sw.js`) does the same failover between its GrexLabs
+  router and Pollinations.
 
 ## Provider key ring and automatic rotation
 
 Key-capable providers (`deepseek`, `nvidia`, `gemini`, `openrouter`,
-`pollinations`, `pollinations_gateway`, `freegateway`) can hold several API
+`pollinations`, `pollinations_gateway`, `freegateway`, `freecode`) can hold
+several API
 keys. Add them from `GET /ai-admin` (or `POST /admin/provider-keys`); they are
 encrypted at rest in the state store and listed by masked prefix only. The
 environment key (`PETROS_*_API_KEY`) remains the fallback after the panel keys.
@@ -115,6 +149,7 @@ visible per provider under `daily_quota` in `GET /admin/health`.
 | `aifreeforever` | none (off by default: `PETROS_AIFREE_ENABLED=true`) | `PETROS_AIFREE_MODEL` (default `gpt-6-3-astra`) | `POST /api/generate-ai-answer-openrouter` (question + model, SSE tokens) |
 | `aihorde` | none (anonymous key `0000000000`, no signup) | `PETROS_AIHORDE_MODEL` (default `aihorde-auto`) | `POST /generate/text/async` then poll `GET /generate/text/status/{id}` |
 | `freegateway` | optional (`PETROS_FREE_GATEWAY_API_KEY`) | `PETROS_FREE_GATEWAY_MODELS` | OpenAI-compatible; needs `PETROS_FREE_GATEWAY_BASE` |
+| `freecode` | `PETROS_FREECODE_API_KEY` (or a panel key) | `PETROS_FREECODE_MODELS` (default `free,muse-ember,gpt-astra,ergo,gemini-neon`) | OpenAI-compatible at `https://freecode.sh/api/v1`; coding tasks prefer it; disabled until a key is set |
 
 Keyless sites (`pollinations`, `duckduckgo`, `aifreeforever`, `aihorde`) are
 enabled by their `PETROS_*_ENABLED` flags and need no provider key at all. The
@@ -185,6 +220,15 @@ they report no token usage, so their `usage` is zero with
   configure with `PETROS_FREE_GATEWAY_BASE` (for example a local router on
   `http://127.0.0.1:18900/v1`); its model list comes from
   `PETROS_FREE_GATEWAY_MODELS`.
+- **freecode.sh** (`freecode`, `https://freecode.sh/api/v1`): the free AI
+  coding agent's OpenAI-compatible API. `GET /api/v1/models` and
+  `POST /api/v1/chat/completions` were observed answering `401
+  {"error":"unauthorized"}` without the account key (checked from the site on
+  2026-12-26); the default model ids (`free`, `muse-ember`, `gpt-astra`,
+  `ergo`, `gemini-neon`) are the ids freecode's own web client names. No live
+  authenticated call is claimed here: the provider stays disabled until
+  `PETROS_FREECODE_API_KEY` (or a key added in `/ai-admin`) is present, and
+  coding tasks prefer it as router model and route target.
 
 ## No-login services from fmhy.net/ai
 

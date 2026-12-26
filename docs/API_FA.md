@@ -215,10 +215,11 @@ data: [DONE]
 ترتیب پیش‌فرض کد و سرور (قابل تغییر با `PETROS_PROVIDER_ORDER`) روترهای بدون‌لاگین را اول می‌گذارد:
 
 ```text
-freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter
+freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter
 ```
 
 - `freegateway` فقط اگر `PETROS_FREE_GATEWAY_BASE` تنظیم شده باشد فعال است.
+- `freecode` (سرویس freecode.sh روی `https://freecode.sh/api/v1`) فقط وقتی فعال است که `PETROS_FREECODE_API_KEY` (یا کلید پنلی) تنظیم شده باشد؛ وظایف کدنویسی آن را ترجیح می‌دهند.
 - `pollinations_gateway` به `PETROS_POLLINATIONS_TOKEN` نیاز دارد.
 - ارائه‌دهنده‌ها/کلیدهای قدیمی حذف نشده‌اند و به‌عنوان fallback بعد از روترهای بدون‌لاگین می‌آیند.
 - ترتیب واقعی و مدل‌های فعال را همیشه می‌توانید از `GET /v1/models` ببینید.
@@ -238,13 +239,15 @@ freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,d
 - طول زنجیره‌ی تلاش با `PETROS_MAX_ATTEMPTS` (پیش‌فرض ۳) محدود می‌شود.
 - خطاهای سمت درخواست (`invalid_request`, `content_blocked`) تلاش را متوقف می‌کنند؛ خطاهای موقت/شبکه/تایم‌اوت به کاندید بعدی می‌روند.
 - خروجی همیشه `petros.provider`، `petros.model`، `petros.attempts` و `petros.failover_from` را نشان می‌دهد.
+- `petros.router` زنجیره‌ی روتر را هم نشان می‌دهد: `attempts` و `tried` (هر مدل روتری که شکست خورد با `error_class`). اگر یک مدل روتر به هر دلیلی شکست بخورد، مدل روتر بعدی پرسیده می‌شود و تنها وقتی همه شکست بخورند ترتیب ارائه‌دهنده‌ها جایگزین می‌شود؛ برای وظایف کدنویسی، freecode.sh (اگر پیکربندی شده باشد) اول پرسیده می‌شود.
 
 ### ۵.۳ مدل مشخص (Concrete Model)
 
-- یک شناسه‌ی دقیق از `/v1/models` فقط با ارائه‌دهنده‌ی همان مدل و یک بار تلاش می‌شود (حتی اگر مدار مدل باز باشد).
+- یک شناسه‌ی دقیق از `/v1/models` اول با ارائه‌دهنده‌ی همان مدل تلاش می‌شود (حتی اگر مدار مدل باز باشد).
+- اگر آن مدل به هر دلیلی شکست بخورد (موجودی/احراز هویت/محدودیت نرخ/تایم‌اوت/خطای سرور/پاسخ خالی)، درخواست از دست نمی‌رود: سراغ بقیه‌ی کاندیدهای زنجیره‌ی خودکار (`PETROS_PROVIDER_ORDER`) می‌رود؛ شناسه‌ی درخواستی در `petros.requested_model` و مدل‌های جایگزین‌شده در `petros.failover_from` می‌آیند. خطاهای سمت درخواست (`invalid_request`, `content_blocked`) همچنان فوراً متوقف می‌شوند.
 - مدل ناشناخته → `404 model_not_found`.
 - ارائه‌دهنده‌ی نام‌پیکربندی‌شده → `503 provider_not_configured`.
-- سهمیه‌ی روزانه‌ی تمام‌شده → `429 daily_quota_exceeded` با هدر `Retry-After` تا ریست روزانه UTC.
+- سهمیه‌ی روزانه‌ی تمام‌شده → `429 daily_quota_exceeded` با هدر `Retry-After` تا ریست روزانه UTC (قبل از هر فراخوانی بالادست).
 - همه‌ی کلیدهای آن ارائه‌دهنده در استراحت → `429 rate_limit_exceeded` با `Retry-After`.
 
 ## ۶. `GET /v1/models`
@@ -404,7 +407,7 @@ freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,d
 
 ### ۱۰.۱ کلیدهای ارائه‌دهنده
 
-ارائه‌دهنده‌های کلیدپذیر: `deepseek`, `nvidia`, `gemini`, `openrouter`, `pollinations`, `pollinations_gateway`, `freegateway`.
+ارائه‌دهنده‌های کلیدپذیر: `deepseek`, `nvidia`, `gemini`, `openrouter`, `pollinations`, `pollinations_gateway`, `freegateway`, `freecode`.
 
 نمونه‌ی `GET /admin/provider-keys`:
 
@@ -691,7 +694,11 @@ console.log(text);
 | `PETROS_MAX_TOKENS_CAP` | سقف `max_tokens` (۸۱۹۲) |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | سقف درخواست هر کلید در دقیقه؛ `0` = نامحدود |
 | `PETROS_IDEMPOTENCY_TTL_S` | مدت نگهداری پاسخ idempotent (۳۶۰۰ ثانیه) |
-| `PETROS_PROVIDER_ORDER` | ترتیب ارائه‌دهنده‌ها در `petros-auto` (پیش‌فرض: `freegateway,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`) |
+| `PETROS_PROVIDER_ORDER` | ترتیب ارائه‌دهنده‌ها در `petros-auto` (پیش‌فرض: `freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`) |
+| `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS` | روتر مدل اول برای `petros-auto` (GrexLabs بدون کلید)؛ اگر یک مدل روتر به هر دلیلی شکست بخورد، مدل روتر بعدی در زنجیره پرسیده می‌شود |
+| `PETROS_ROUTER_FALLBACK_MODELS` | مدل‌های روتر جایگزین روی همان `PETROS_ROUTER_BASE` (با کاما) |
+| `PETROS_ROUTER_CHAIN` | منابع روتر اضافه، جداشده با `;` به شکل `name=base|model` یا `name=base|model|KEY_ENV_VAR` |
+| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_MODELS` | سرویس freecode.sh (عامل کدنویسی رایگان) روی API سازگار با OpenAI در `https://freecode.sh/api/v1`؛ فقط با کلید فعال می‌شود و وظایف کدنویسی آن را ترجیح می‌دهند |
 | `PETROS_MAX_ATTEMPTS` | حداکثر کاندیدهای تلاش‌شده در `petros-auto` (پیش‌فرض ۳) |
 | `PETROS_PROVIDER_DAILY_REQUESTS` / `PETROS_PROVIDER_DAILY_TOKENS` | سهمیه‌ی روزانه‌ی هر ارائه‌دهنده با فرمت `name=count` |
 | `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | کلید ارائه‌دهنده‌های کلیددار (سمت سرور) |
