@@ -155,7 +155,7 @@ async def require_api_key(
                         label=str(record.get("label") or record.get("id") or ""),
                     )
     if bool(settings.allow_anonymous):
-        # One anonymous rate-limit/idempotency bucket per client, so one caller
+        # One anonymous rate-limit bucket per client, so one caller
         # never uses up another's allowance, and no IP is kept in the ledger.
         peer = request.client.host if request.client is not None else ""
         client_host = peer
@@ -488,6 +488,19 @@ def _idempotency_key(request: Request) -> Optional[str]:
             param="Idempotency-Key",
         )
     return key
+
+
+def _idempotency_scope(key_id: str) -> str:
+    """Bucket for an Idempotency-Key record.
+
+    A client's address can change between a request and its retry (mobile
+    networks, NAT pools), so anonymous callers share one idempotency scope
+    keyed on the Idempotency-Key itself rather than the per-IP rate-limit
+    bucket. Identified keys keep their own scope.
+    """
+    if key_id.startswith("anonymous:"):
+        return "anonymous"
+    return key_id
 
 
 def _fingerprint(parsed: Dict[str, Any]) -> str:
@@ -832,7 +845,10 @@ def create_app() -> FastAPI:
         idem_storage_key: Optional[str] = None
         if idempotency_key and not parsed["stream"]:
             idem_storage_key = store.key(
-                "idem:" + auth.key_id + ":" + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+                "idem:"
+                + _idempotency_scope(auth.key_id)
+                + ":"
+                + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
             )
             stored = await store.get_json(idem_storage_key)
             if isinstance(stored, dict):

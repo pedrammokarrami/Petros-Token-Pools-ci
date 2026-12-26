@@ -89,6 +89,34 @@ def test_gateway_works_without_any_key_when_anonymous_is_allowed(stub: Any, api:
         )
 
 
+def test_anonymous_idempotency_scope_ignores_the_client_address() -> None:
+    from app.main import _idempotency_scope
+
+    # A retry can arrive from another address (NAT pool, mobile network); the
+    # anonymous idempotency scope must not depend on the per-IP rate bucket.
+    assert _idempotency_scope("anonymous:111111111111") == "anonymous"
+    assert _idempotency_scope("anonymous:222222222222") == "anonymous"
+    assert _idempotency_scope("a1b2c3d4e5f6") == "a1b2c3d4e5f6"
+
+
+def test_anonymous_chat_idempotency_replays_the_first_answer(stub: Any, api: Any) -> None:
+    with api.open(PETROS_API_KEYS="", PETROS_ALLOW_ANONYMOUS="true") as client:
+        stub.queue("deepseek", {"content": "answered once"})
+        headers = {"Idempotency-Key": "anon-idem-0001"}
+        payload = {
+            "model": "deepseek-flash",
+            "messages": [{"role": "user", "content": "once please"}],
+            "max_tokens": 16,
+        }
+        first = client.post("/v1/chat/completions", json=payload, headers=headers)
+        assert first.status_code == 200, first.text
+        second = client.post("/v1/chat/completions", json=payload, headers=headers)
+        assert second.status_code == 200, second.text
+        assert second.headers.get("idempotency-replayed") == "true"
+        assert second.json()["id"] == first.json()["id"]
+        assert len(stub.requests) == 1
+
+
 def test_admin_endpoints_need_the_admin_token_and_fail_closed(stub: Any, api: Any) -> None:
     with api.open() as client:
         for path in ("/admin/usage", "/admin/health"):
