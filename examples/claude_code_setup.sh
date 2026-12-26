@@ -122,7 +122,7 @@ print("Claude Code settings updated:", path)
 PY
 if [ "$(id -un)" != "$TARGET_USER" ]; then
   chown "$TARGET_USER:$TARGET_USER" "$SETTINGS_FILE"
-  [ -f "$SETTINGS_FILE.bak" ] && chown "$TARGET_USER:$TARGET_USER" "$SETTINGS_FILE.bak"
+  if [ -f "$SETTINGS_FILE.bak" ]; then chown "$TARGET_USER:$TARGET_USER" "$SETTINGS_FILE.bak"; fi
 fi
 
 # ---- 4. shell profile block (so a new terminal works even without settings) -
