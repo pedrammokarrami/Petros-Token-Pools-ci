@@ -1,0 +1,297 @@
+"""Anthropic Messages API compatibility (Claude Code) through the Petros pool."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from conftest import API_KEY, AUTH
+
+CLAUDE_MODEL = "claude-sonnet-4-5-20250929"
+TOOLS = [
+    {
+        "name": "Read",
+        "description": "Read a file",
+        "input_schema": {
+            "type": "object",
+            "properties": {"file_path": {"type": "string"}},
+            "required": ["file_path"],
+        },
+    }
+]
+
+
+def _post(client: Any, payload: dict[str, Any], headers: dict[str, str] | None = None) -> Any:
+    return client.post(
+        "/v1/messages",
+        json=payload,
+        headers=AUTH if headers is None else headers,
+    )
+
+
+def _sse_events(text: str) -> list[tuple[str, dict[str, Any]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    name = ""
+    for line in text.splitlines():
+        if line.startswith("event: "):
+            name = line[len("event: ") :].strip()
+        elif line.startswith("data: "):
+            data = line[len("data: ") :].strip()
+            if data == "[DONE]":
+                continue
+            events.append((name, json.loads(data)))
+    return events
+
+
+def test_messages_text_completion_maps_a_claude_model_to_the_pool(stub: Any, api: Any) -> None:
+    stub.queue("deepseek", {"content": "Hello from the pool"})
+    with api.open() as client:
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "system": [{"type": "text", "text": "You are Claude Code."}],
+                "messages": [{"role": "user", "content": "Say hi"}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["type"] == "message"
+        assert body["role"] == "assistant"
+        assert body["model"] == CLAUDE_MODEL
+        assert body["content"] == [{"type": "text", "text": "Hello from the pool"}]
+        assert body["stop_reason"] == "end_turn"
+        assert body["usage"] == {"input_tokens": 12, "output_tokens": 5}
+        sent = stub.requests[-1]
+        assert sent["provider"] == "deepseek"
+        assert sent["body"]["model"] == "deepseek-flash"
+        assert sent["body"]["messages"][0] == {
+            "role": "system",
+            "content": "You are Claude Code.",
+        }
+        assert sent["body"]["messages"][1] == {"role": "user", "content": "Say hi"}
+
+
+def test_messages_tools_round_trip(stub: Any, api: Any) -> None:
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "Read", "arguments": '{"file_path":"README.md"}'},
+    }
+    stub.queue("deepseek", {"tool_calls": [tool_call], "finish_reason": "tool_calls"})
+    with api.open() as client:
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 128,
+                "tools": TOOLS,
+                "tool_choice": {"type": "auto"},
+                "messages": [{"role": "user", "content": "Read README.md"}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["stop_reason"] == "tool_use"
+        assert body["content"][-1] == {
+            "type": "tool_use",
+            "id": "call_1",
+            "name": "Read",
+            "input": {"file_path": "README.md"},
+        }
+        sent = stub.requests[-1]["body"]
+        function = sent["tools"][0]["function"]
+        assert function["name"] == "Read"
+        assert function["parameters"]["properties"]["file_path"] == {"type": "string"}
+        assert sent["tool_choice"] == "auto"
+
+        stub.queue("deepseek", {"content": "The file is short."})
+        follow = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 128,
+                "tools": TOOLS,
+                "messages": [
+                    {"role": "user", "content": "Read README.md"},
+                    {
+                        "role": "assistant",
+                        "content": [
+                            {"type": "text", "text": "Reading"},
+                            {
+                                "type": "tool_use",
+                                "id": "call_1",
+                                "name": "Read",
+                                "input": {"file_path": "README.md"},
+                            },
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "tool_result", "tool_use_id": "call_1", "content": "Petros Token Pools"}
+                        ],
+                    },
+                ],
+            },
+        )
+        assert follow.status_code == 200, follow.text
+        assert follow.json()["content"][0]["text"] == "The file is short."
+        sent2 = stub.requests[-1]["body"]
+        assert [message["role"] for message in sent2["messages"]] == [
+            "user",
+            "assistant",
+            "tool",
+        ]
+        assistant = sent2["messages"][1]
+        assert assistant["content"] == "Reading"
+        assert assistant["tool_calls"][0]["id"] == "call_1"
+        assert assistant["tool_calls"][0]["function"]["name"] == "Read"
+        assert sent2["messages"][2] == {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": "Petros Token Pools",
+        }
+
+
+def test_messages_stream_text_events(stub: Any, api: Any) -> None:
+    stub.queue(
+        "deepseek",
+        {
+            "mode": "stream",
+            "pieces": ["Hel", "lo"],
+            "usage": {"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10},
+        },
+    )
+    with api.open() as client:
+        response = client.post(
+            "/v1/messages",
+            json={
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+            headers=AUTH,
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("text/event-stream")
+        events = _sse_events(response.text)
+        names = [name for name, _ in events]
+        assert names[0] == "message_start"
+        assert names[-1] == "message_stop"
+        assert "content_block_start" in names and "content_block_stop" in names
+        assert "message_delta" in names
+        text = "".join(
+            data["delta"]["text"]
+            for name, data in events
+            if name == "content_block_delta" and data["delta"]["type"] == "text_delta"
+        )
+        assert text == "Hello"
+        delta_event = next(data for name, data in events if name == "message_delta")
+        assert delta_event["delta"]["stop_reason"] == "end_turn"
+        assert delta_event["usage"]["output_tokens"] == 2
+        start = events[0][1]
+        assert start["message"]["model"] == CLAUDE_MODEL
+        assert start["message"]["role"] == "assistant"
+
+
+def test_messages_stream_tool_use_events(stub: Any, api: Any) -> None:
+    stub.queue(
+        "deepseek",
+        {
+            "mode": "stream",
+            "pieces": [],
+            "finish_reason": "tool_calls",
+            "tool_call_deltas": [
+                {
+                    "index": 0,
+                    "id": "call_9",
+                    "type": "function",
+                    "function": {"name": "Bash", "arguments": ""},
+                },
+                {"index": 0, "function": {"arguments": '{"command":'}},
+                {"index": 0, "function": {"arguments": '"ls"}'}},
+            ],
+        },
+    )
+    with api.open() as client:
+        response = client.post(
+            "/v1/messages",
+            json={
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "stream": True,
+                "tools": TOOLS,
+                "messages": [{"role": "user", "content": "list files"}],
+            },
+            headers=AUTH,
+        )
+        assert response.status_code == 200, response.text
+        events = _sse_events(response.text)
+        start = next(
+            data
+            for name, data in events
+            if name == "content_block_start"
+            and data["content_block"]["type"] == "tool_use"
+        )
+        assert start["content_block"]["id"] == "call_9"
+        assert start["content_block"]["name"] == "Bash"
+        partial = "".join(
+            data["delta"]["partial_json"]
+            for name, data in events
+            if name == "content_block_delta"
+            and data["delta"]["type"] == "input_json_delta"
+        )
+        assert json.loads(partial) == {"command": "ls"}
+        delta_event = next(data for name, data in events if name == "message_delta")
+        assert delta_event["delta"]["stop_reason"] == "tool_use"
+
+
+def test_messages_accepts_x_api_key_in_strict_mode(stub: Any, api: Any) -> None:
+    with api.open(PETROS_ALLOW_ANONYMOUS="false") as client:
+        missing = client.post(
+            "/v1/messages",
+            json={
+                "model": CLAUDE_MODEL,
+                "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        assert missing.status_code == 401
+        error = missing.json()
+        assert error["type"] == "error"
+        assert error["error"]["type"] == "authentication_error"
+        stub.queue("deepseek", {"content": "ok"})
+        allowed = client.post(
+            "/v1/messages",
+            json={
+                "model": CLAUDE_MODEL,
+                "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+            headers={"x-api-key": API_KEY, "anthropic-version": "2023-06-01"},
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["content"][0]["text"] == "ok"
+
+
+def test_messages_validation_and_count_tokens(stub: Any, api: Any) -> None:
+    with api.open() as client:
+        bad = _post(client, {"model": CLAUDE_MODEL, "max_tokens": 16, "messages": []})
+        assert bad.status_code == 400
+        error = bad.json()
+        assert error["type"] == "error"
+        assert error["error"]["type"] == "invalid_request_error"
+        counted = client.post(
+            "/v1/messages/count_tokens",
+            json={
+                "model": CLAUDE_MODEL,
+                "messages": [{"role": "user", "content": "hello world"}],
+            },
+            headers=AUTH,
+        )
+        assert counted.status_code == 200
+        body = counted.json()
+        assert isinstance(body["input_tokens"], int) and body["input_tokens"] > 0

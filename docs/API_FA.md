@@ -73,6 +73,8 @@ curl -N -s "$BASE/v1/chat/completions" \
 | `GET` | `/health` | عمومی | سلامت سرویس، وضعیت Redis، شمارش خلاصه ارائه‌دهنده‌ها |
 | `GET` | `/v1/models` | اختیاری (باز به‌صورت پیش‌فرض) | فهرست مدل‌ها به شکل OpenAI |
 | `POST` | `/v1/chat/completions` | اختیاری (باز به‌صورت پیش‌فرض) | چت (عادی و `stream: true`) |
+| `POST` | `/v1/messages` | اختیاری (باز به‌صورت پیش‌فرض) | Anthropic Messages API برای Claude Code (استریم، tool use، تصویر) |
+| `POST` | `/v1/messages/count_tokens` | اختیاری (باز به‌صورت پیش‌فرض) | تخمین تعداد توکن ورودی به سبک Anthropic |
 
 ## ۴. `POST /v1/chat/completions`
 
@@ -207,6 +209,26 @@ data: [DONE]
 - failover فقط **قبل از اولین بایت** انجام می‌شود: اگر ارائه‌دهنده‌ی اول خطای اتصال یا HTTP بدهد، سرویس بی‌صدا سراغ کاندید بعدی می‌رود و کلاینت همچنان `200` و SSE با متادیتای ارائه‌دهنده‌ی موفق می‌گیرد.
 - اگر خطای بالادست بعد از شروع ارسال chunkها رخ دهد، به‌شکل یک رویداد `data: {"error": {...}}` و سپس `[DONE]` فرستاده می‌شود.
 - ارائه‌دهنده‌های keyless که یک‌جا پاسخ می‌دهند (`duckduckgo`, `aifreeforever`, `aihorde`) برای `stream: true` به‌صورت بافرشده کار می‌کنند: یک delta با کل متن و سپس chunk پایانی؛ در دفتر اپراتور `usage_reported: false` و مصرف صفر ثبت می‌شود (چون مصرف دقیق گزارش نمی‌شود).
+
+## ۴.۵. `POST /v1/messages` — سازگاری با Anthropic Messages API (برای Claude Code)
+
+همان استخر ارائه‌دهنده‌ها با قالب Anthropic Messages API هم سرو می‌شود تا Claude Code بتواند بدون هیچ کلیدی از این درگاه برای کدنویسی استفاده کند. کلید (اختیاری) را می‌توان با `Authorization: Bearer …` یا هدر Anthropic یعنی `x-api-key` فرستاد؛ هدر `anthropic-version` پذیرفته و نادیده گرفته می‌شود.
+
+- **نگاشت مدل:** شناسه‌ی شناخته‌شده‌ی درگاه همان‌طور استفاده می‌شود (`petros-auto`، `deepseek-flash`، …)؛ نام ناشناخته‌ی کلود مثل `claude-sonnet-4-5-20250929` به `petros-auto` هدایت می‌شود و نام مدل درخواستی در پاسخ برمی‌گردد.
+- **فیلدهای درخواست:** `messages` (رشته یا بلوک‌های `text`، `image`، `tool_use`، `tool_result`)، `system`، `tools` (`name`، `description`، `input_schema`)، `tool_choice` (`auto`/`any`/`none`/`tool`)، `max_tokens` (محدود به `PETROS_MAX_TOKENS_CAP`)، `temperature`، `stream`.
+- **پاسخ:** پیام Anthropic با `content` شامل بلوک‌های `text` و `tool_use`، `stop_reason` (`end_turn` / `max_tokens` / `tool_use`) و `usage` دقیق از ارائه‌دهنده + متادیتای `petros`.
+- **استریم:** رویدادهای `message_start`، `content_block_start`، `content_block_delta` (`text_delta` و `input_json_delta` برای آرگومان ابزار)، `content_block_stop`، `message_delta` (`stop_reason` و `usage.output_tokens`)، `message_stop` و `error` در صورت خطای میان استریم.
+- **خطاها:** قالب Anthropic یعنی `{"type":"error","error":{"type":"…","message":"…"}}`.
+- **`POST /v1/messages/count_tokens`:** تخمین `{"input_tokens": n}` (تقریبی، نه شمارش دقیق توکنایزر).
+
+تنظیم Claude Code:
+
+```bash
+export ANTHROPIC_BASE_URL=https://aipetros.xyz
+export ANTHROPIC_AUTH_TOKEN=petros-open   # هر مقدار غیرخالی؛ درگاه باز است
+export ANTHROPIC_MODEL=petros-auto
+claude
+```
 
 ## ۵. مسیریابی `petros-auto` و مدل‌ها
 

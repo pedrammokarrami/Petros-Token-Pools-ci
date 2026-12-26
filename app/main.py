@@ -2,6 +2,8 @@
 
 Endpoints:
   POST /v1/chat/completions   (streaming SSE and non-streaming; text + media parts)
+  POST /v1/messages           (Anthropic Messages API for Claude Code; streaming + tools)
+  POST /v1/messages/count_tokens (Anthropic input-token estimate)
   GET  /v1/models
   GET  /health                (public liveness, sanitized)
   GET  /admin                 (management panel UI)
@@ -48,6 +50,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
+from .anthropic_api import (
+    AnthropicRequestError,
+    AnthropicStreamTranslator,
+    completion_to_anthropic,
+    error_body as anthropic_error_body,
+    error_type_for_status as anthropic_error_type,
+    estimate_input_tokens as estimate_anthropic_tokens,
+    parse_anthropic_request,
+    sse_event as anthropic_sse_event,
+)
 from .config import Settings, get_settings
 from .keys import KEY_PREFIX, KeyManager
 from .keyring import KEY_PROVIDERS
@@ -108,18 +120,25 @@ def _settings_of(request: Request) -> Settings:
 async def require_api_key(
     request: Request,
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
+    x_api_key: Optional[str] = Header(default=None, alias="x-api-key"),
 ) -> AuthContext:
     """Bearer API-key authentication for the public /v1 API.
 
     The gateway is open by default (``PETROS_ALLOW_ANONYMOUS=true``): a request
     without a key — or with the placeholder key an OpenAI SDK sends — is served
     anonymously. A key from ``PETROS_API_KEYS`` or the operator panel is still
-    accepted and recorded. With ``PETROS_ALLOW_ANONYMOUS=false`` a valid key is
-    required and an unconfigured key list fails closed.
+    accepted and recorded. Anthropic clients send the key in ``x-api-key``
+    instead of ``Authorization``; both headers are read. With
+    ``PETROS_ALLOW_ANONYMOUS=false`` a valid key is required and an
+    unconfigured key list fails closed.
     """
     settings = _settings_of(request)
     keys = settings.api_key_list
     header = (authorization or "").strip()
+    if not header:
+        key_header = (x_api_key or "").strip()
+        if key_header:
+            header = "Bearer " + key_header
     if header:
         scheme, _, token = header.partition(" ")
         token = token.strip()
@@ -585,9 +604,21 @@ def create_app() -> FastAPI:
         max_age=600,
     )
 
-    # -- error handlers (OpenAI-compatible error bodies) ------------------
+    def _is_anthropic_path(request: Request) -> bool:
+        path = request.url.path or ""
+        return path == "/v1/messages" or path.startswith("/v1/messages/")
+
+    # -- error handlers (OpenAI-compatible error bodies; Anthropic shape on /v1/messages)
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+        if _is_anthropic_path(request):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content=anthropic_error_body(
+                    anthropic_error_type(exc.status_code, exc.code), exc.message
+                ),
+                headers=exc.headers,
+            )
         return JSONResponse(status_code=exc.status_code, content=exc.body(), headers=exc.headers)
 
     @app.exception_handler(PoolError)
@@ -596,6 +627,14 @@ def create_app() -> FastAPI:
         headers: Dict[str, str] = {}
         if exc.retry_after:
             headers["Retry-After"] = str(exc.retry_after)
+        if _is_anthropic_path(request):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content=anthropic_error_body(
+                    anthropic_error_type(exc.status_code, exc.code), exc.message
+                ),
+                headers=headers,
+            )
         return JSONResponse(status_code=exc.status_code, content=exc.body(), headers=headers)
 
     @app.exception_handler(StarletteHTTPException)
@@ -706,6 +745,8 @@ def create_app() -> FastAPI:
             "auth": "optional: none (anonymous) or Authorization: Bearer <api key>",
             "endpoints": {
                 "chat_completions": "POST /v1/chat/completions",
+                "messages": "POST /v1/messages",
+                "count_tokens": "POST /v1/messages/count_tokens",
                 "models": "GET /v1/models",
                 "docs": "/v1/docs" if settings.docs_enabled else None,
                 "openapi": "/v1/openapi.json" if settings.docs_enabled else None,
@@ -875,6 +916,164 @@ def create_app() -> FastAPI:
                 ttl=max(1, int(settings.idempotency_ttl_s)),
             )
         return JSONResponse(status_code=200, content=body, headers={"x-request-id": request_id})
+
+    @app.post("/v1/messages")
+    async def anthropic_messages(
+        request: Request, auth: AuthContext = Depends(require_api_key)
+    ):
+        """Anthropic Messages API for Claude Code (open gateway; no key needed).
+
+        The request is translated to the OpenAI-shaped pool request, and the
+        pool's answer back to Anthropic message objects or SSE events.
+        """
+        settings = _settings_of(request)
+        pool: ProviderPool = request.app.state.pool
+        request_id = "req_" + uuid.uuid4().hex
+        try:
+            raw = await request.body()
+            if len(raw) > max(1, int(settings.max_request_bytes)):
+                return JSONResponse(
+                    status_code=413,
+                    content=anthropic_error_body(
+                        "request_too_large",
+                        "The request body is larger than this server accepts.",
+                    ),
+                )
+            try:
+                payload = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:  # noqa: BLE001 - any malformed body is a 400
+                return JSONResponse(
+                    status_code=400,
+                    content=anthropic_error_body(
+                        "invalid_request_error", "The request body is not valid JSON."
+                    ),
+                )
+            parsed = parse_anthropic_request(settings, payload)
+            requested_model = parsed["model"]
+            await pool.keyring.refresh()
+            known = pool._known_models()
+            pool_model = (
+                requested_model
+                if requested_model == settings.default_model or requested_model in known
+                else settings.default_model
+            )
+            await _check_rate_limit(request, auth.key_id)
+            if parsed["stream"]:
+                generator = pool.stream_chat(
+                    requested_model=pool_model,
+                    messages=parsed["messages"],
+                    temperature=parsed["temperature"],
+                    max_tokens=parsed["max_tokens"],
+                    request_id=request_id,
+                    api_key_id=auth.key_id,
+                    tools=parsed.get("tools"),
+                    tool_choice=parsed.get("tool_choice"),
+                )
+                first_chunk = await generator.__anext__()
+                translator = AnthropicStreamTranslator(requested_model)
+
+                async def anthropic_events() -> AsyncIterator[str]:
+                    try:
+                        for line in translator.start():
+                            yield line
+                        for line in translator.feed(first_chunk):
+                            yield line
+                        async for chunk in generator:
+                            for line in translator.feed(chunk):
+                                yield line
+                        for line in translator.finish():
+                            yield line
+                    except PoolError as exc:
+                        yield anthropic_sse_event(
+                            "error",
+                            {
+                                "error": {
+                                    "type": anthropic_error_type(exc.status_code, exc.code),
+                                    "message": exc.message,
+                                }
+                            },
+                        )
+                    except Exception:  # noqa: BLE001 - never leak an internal trace
+                        log.exception("anthropic stream failed request=%s", request_id)
+                        yield anthropic_sse_event(
+                            "error",
+                            {
+                                "error": {
+                                    "type": "api_error",
+                                    "message": "The stream was interrupted.",
+                                }
+                            },
+                        )
+                    finally:
+                        try:
+                            await generator.aclose()
+                        except Exception:  # noqa: BLE001
+                            pass
+
+                headers = {
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                    "x-request-id": request_id,
+                    "request-id": request_id,
+                }
+                return StreamingResponse(
+                    anthropic_events(), media_type="text/event-stream", headers=headers
+                )
+            body = await pool.complete_chat(
+                requested_model=pool_model,
+                messages=parsed["messages"],
+                temperature=parsed["temperature"],
+                max_tokens=parsed["max_tokens"],
+                request_id=request_id,
+                api_key_id=auth.key_id,
+                tools=parsed.get("tools"),
+                tool_choice=parsed.get("tool_choice"),
+            )
+            message = completion_to_anthropic(body, requested_model)
+            return JSONResponse(
+                status_code=200,
+                content=message,
+                headers={"x-request-id": request_id, "request-id": request_id},
+            )
+        except AnthropicRequestError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content=anthropic_error_body(exc.error_type, exc.message),
+            )
+        except PoolError as exc:
+            headers = {"x-request-id": request_id}
+            if exc.retry_after:
+                headers["retry-after"] = str(int(exc.retry_after))
+            return JSONResponse(
+                status_code=exc.status_code,
+                content=anthropic_error_body(
+                    anthropic_error_type(exc.status_code, exc.code), exc.message
+                ),
+                headers=headers,
+            )
+        except ApiError as exc:
+            headers = dict(exc.headers or {})
+            headers["x-request-id"] = request_id
+            return JSONResponse(
+                status_code=exc.status_code,
+                content=anthropic_error_body(
+                    anthropic_error_type(exc.status_code, exc.code), exc.message
+                ),
+                headers=headers,
+            )
+
+    @app.post("/v1/messages/count_tokens")
+    async def anthropic_count_tokens(
+        request: Request, auth: AuthContext = Depends(require_api_key)
+    ) -> Dict[str, Any]:
+        """An approximate input-token count for Anthropic clients (Claude Code)."""
+        try:
+            raw = await request.body()
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except Exception:  # noqa: BLE001
+            payload = {}
+        return {"input_tokens": estimate_anthropic_tokens(payload)}
 
     # -- operator API (admin token only, fail-closed) ----------------------
     @app.get("/admin/usage")

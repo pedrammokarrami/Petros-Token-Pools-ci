@@ -142,6 +142,51 @@ data: [DONE]
   provider that answered. Once chunks are flowing, a mid-stream upstream error
   is sent as `data: {"error": {…}}` followed by `[DONE]`.
 
+## `POST /v1/messages` (Anthropic Messages API, for Claude Code)
+
+The same provider pool is exposed in Anthropic's Messages API shape so Claude
+Code (or any Anthropic SDK) can code through the gateway. No API key is needed
+(the gateway is open); the key may be sent as `Authorization: Bearer …` or as
+Anthropic's `x-api-key` header, and `anthropic-version` is accepted (ignored).
+
+- **Model mapping:** a model id the gateway knows is used as is (e.g.
+  `petros-auto`, `deepseek-flash`); an unknown Claude name such as
+  `claude-sonnet-4-5-20250929` is routed to `petros-auto` and the response
+  echoes the requested model name.
+- **Request fields:** `messages` (string or Anthropic content blocks: `text`,
+  `image` base64/url, `tool_use`, `tool_result`), `system` (string or text
+  blocks), `tools` (`name`, `description`, `input_schema` → OpenAI function
+  tools), `tool_choice` (`auto` → `auto`, `any` → `required`, `none` → `none`,
+  `tool` → named function), `max_tokens` (clamped to
+  `PETROS_MAX_TOKENS_CAP`), `temperature`, `stream`. `thinking` /
+  `stop_sequences` are accepted and not forwarded.
+- **Response:** an Anthropic message object
+  (`id: msg_…`, `type: message`, `role: assistant`, `model`, `content` with
+  `text` and `tool_use` blocks, `stop_reason` `end_turn` / `max_tokens` /
+  `tool_use`, `usage: {input_tokens, output_tokens}` from the provider's exact
+  counters, plus the `petros` metadata object).
+- **Streaming (`stream: true`):** Anthropic SSE events —
+  `message_start`, `content_block_start`, `content_block_delta`
+  (`text_delta`, `input_json_delta` for tool arguments), `content_block_stop`,
+  `message_delta` (`stop_reason`, `usage.output_tokens`), `message_stop`, and
+  `error` on a mid-stream failure.
+- **Errors:** Anthropic shape
+  `{"type":"error","error":{"type":"…","message":"…"}}`
+  (`invalid_request_error`, `authentication_error`, `rate_limit_error`,
+  `api_error`, …).
+- **`POST /v1/messages/count_tokens`:** returns an approximate
+  `{"input_tokens": n}` estimate (characters/4 plus per-message, per-tool and
+  per-image overhead); it is not an exact tokenizer count.
+
+Claude Code setup (see `examples/claude_code.sh`):
+
+```bash
+export ANTHROPIC_BASE_URL=https://aipetros.xyz
+export ANTHROPIC_AUTH_TOKEN=petros-open
+export ANTHROPIC_MODEL=petros-auto
+claude
+```
+
 ## `GET /v1/models`
 
 Returns the OpenAI model list:

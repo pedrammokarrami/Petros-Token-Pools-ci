@@ -25,7 +25,8 @@ needs only this API.
   media content parts (`image_url`, `video_url`, `input_audio` passed through
   to OpenAI-compatible providers), model selection, `temperature`, `max_tokens`,
   exact usage metadata, standard HTTP status codes and OpenAI-shaped error
-  bodies.
+  bodies. The same pool is also exposed as Anthropic's Messages API at
+  `POST /v1/messages` (streaming, tool use, `count_tokens`) for Claude Code.
 - **Per-visitor local server page**: `GET /get-ai` (also served at `/` to
   browsers; `/connect` redirects there) is a minimal English/Persian page. On
   every visit it creates that visitor's own local Petros server inside the
@@ -141,6 +142,25 @@ console.log(answer.choices[0].message.content);
 Raw `fetch`, cURL and Python `httpx` examples are in
 [`examples/`](./examples/).
 
+## Use it with Claude Code (Anthropic Messages API)
+
+The gateway also speaks Anthropic's Messages API at `POST /v1/messages`
+(streaming SSE, tool use, `tool_result`, images and `count_tokens`), so Claude
+Code can code through this API with no key:
+
+```bash
+export ANTHROPIC_BASE_URL=https://aipetros.xyz     # origin, no /v1
+export ANTHROPIC_AUTH_TOKEN=petros-open            # any non-empty value (gateway is open)
+export ANTHROPIC_MODEL=petros-auto                 # optional: Claude ids map to petros-auto
+claude
+```
+
+`[examples/claude_code.sh](./examples/claude_code.sh)` sets these and runs
+`claude`. A model name the gateway does not know (`claude-sonnet-4-5-…`) is
+routed to `petros-auto`; the response keeps the requested model name. The key
+may be sent as `Authorization: Bearer …` or Anthropic's `x-api-key` header,
+and `/v1/messages/count_tokens` returns an input-token estimate.
+
 ## Models
 
 `GET /v1/models` returns the OpenAI list with:
@@ -171,6 +191,8 @@ operator endpoint `GET /admin/health`.
 | GET | `/v1` | public | Service index (API base, docs and endpoint links) |
 | GET | `/v1/docs` · `/v1/openapi.json` | public | Interactive OpenAPI documentation and schema (only `/v1` routes) |
 | POST | `/v1/chat/completions` | optional (open by default) | Chat completion (non-streaming and `stream: true` SSE; text + media parts) |
+| POST | `/v1/messages` | optional (open by default) | Anthropic Messages API for Claude Code (streaming SSE, tool use, images) |
+| POST | `/v1/messages/count_tokens` | optional (open by default) | Anthropic-style input-token estimate |
 | GET | `/v1/models` | optional (open by default) | OpenAI-style model list |
 | GET | `/health` | public | Liveness, Redis state, sanitized provider counts |
 | GET | `/admin` | public shell (token in page) | Management panel UI |
