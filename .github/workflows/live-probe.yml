@@ -13,7 +13,7 @@ jobs:
         run: |
           curl -fsSL https://claude.ai/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Capture the Claude Code request against a local mock
+      - name: Analyze the Claude Code request
         run: |
           python3 - <<'PY' > /tmp/mock.log 2>&1 &
           import json
@@ -64,7 +64,6 @@ jobs:
           PY
           sleep 1
           export PATH="$HOME/.local/bin:$PATH"
-          claude --version
           printf '%s\n' '{"hasCompletedOnboarding": true, "theme": "dark"}' > "$HOME/.claude.json"
           mkdir -p "$HOME/.claude"
           export ANTHROPIC_BASE_URL="http://127.0.0.1:8787"
@@ -79,28 +78,22 @@ jobs:
           export CLAUDE_CODE_ATTRIBUTION_HEADER="0"
           export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"
           set +e
-          time timeout 60 claude -p "Reply ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
+          timeout 30 claude -p "Reply ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
           echo "EXIT=$?"
-          cat /tmp/out1.txt
-          tail -20 /tmp/err1.txt
-          echo "--- mock log"
-          cat /tmp/mock.log
           python3 - <<'PY'
           import json, pathlib
-          path = pathlib.Path('/tmp/req.json')
-          if not path.exists():
-              print('NO_REQUEST')
-              raise SystemExit(1)
-          body = json.loads(path.read_text())
+          body = json.loads(pathlib.Path('/tmp/req.json').read_text())
           system = body.get('system')
           sys_text = system if isinstance(system, str) else "".join(b.get('text','') for b in (system or []) if isinstance(b, dict))
-          tools = body.get('tools') or []
-          msgs = body.get('messages') or []
-          print('KEYS', sorted(body.keys()))
           print('SYSTEM_CHARS', len(sys_text))
-          print('TOOLS', len(tools), 'TOOLS_CHARS', len(json.dumps(tools)))
-          print('MESSAGES', len(msgs), 'MESSAGES_CHARS', len(json.dumps(msgs)))
-          print('TOOL_NAMES', [t.get('name') for t in tools if isinstance(t, dict)])
-          print('MODEL', body.get('model'), 'MAX_TOKENS', body.get('max_tokens'), 'STREAM', body.get('stream'))
-          raise SystemExit(1)
+          print('SYSTEM_START', repr(sys_text[:250]))
+          print('SYSTEM_END', repr(sys_text[-250:]))
+          for i, msg in enumerate(body.get('messages') or []):
+              content = msg.get('content')
+              text = content if isinstance(content, str) else json.dumps(content)
+              print('MSG', i, msg.get('role'), 'CHARS', len(text), 'START', repr(text[:200]), 'END', repr(text[-150:]))
+          for tool in body.get('tools') or []:
+              schema = tool.get('input_schema') or {}
+              print('TOOL', tool.get('name'), 'JSON_CHARS', len(json.dumps(tool)), 'DESC', len(str(tool.get('description') or '')), 'PROPS', sorted((schema.get('properties') or {}).keys()), 'REQUIRED', schema.get('required'))
+          exit(1)
           PY
