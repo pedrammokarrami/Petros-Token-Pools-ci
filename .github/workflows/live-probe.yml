@@ -32,20 +32,21 @@ jobs:
           export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"
           export ANTHROPIC_LOG="debug"
           set +e
-          timeout 80 claude -p "Reply with the single word ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
+          timeout 180 claude -p "Reply with the single word ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
           echo "EXIT=$? lines=$(wc -l < /tmp/err1.txt)"
           python3 - <<'PY'
           import pathlib
           text = pathlib.Path('/tmp/err1.txt').read_text(errors='replace')
           print('LOG_CHARS', len(text))
-          for marker in ('body:', '"tools"', '"messages"', 'post https://aipetros.xyz'):
-              idx = text.find(marker)
-              print('MARKER', marker, 'AT', idx)
-          idx = text.find('post https://aipetros.xyz')
+          for marker in ('"tools"', '"messages"', 'body:', 'post https://aipetros.xyz'):
+              print('MARKER', marker, 'AT', text.find(marker))
+          idx = text.find('"tools"')
           if idx < 0:
-              idx = max(0, len(text) - 4000)
-          else:
-              idx = max(0, idx - 12000)
-          print(text[idx: idx + 12000])
+              idx = text.find('post https://aipetros.xyz')
+          if idx >= 0:
+              print('--- SECTION ---')
+              print(text[max(0, idx - 1500): idx + 5000])
+          print('--- TAIL ---')
+          print(text[-2500:])
           exit(1)
           PY
