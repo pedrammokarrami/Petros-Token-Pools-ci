@@ -11,12 +11,14 @@ jobs:
     steps:
       - name: Install Claude Code
         run: |
-          time (curl -fsSL https://claude.ai/install.sh | bash)
+          curl -fsSL https://claude.ai/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run headless Claude Code against the live Petros gateway
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           claude --version
+          printf '%s\n' '{"hasCompletedOnboarding": true, "theme": "dark"}' > "$HOME/.claude.json"
+          mkdir -p "$HOME/.claude"
           export ANTHROPIC_BASE_URL="https://aipetros.xyz"
           export ANTHROPIC_AUTH_TOKEN="petros-open"
           export ANTHROPIC_MODEL="claude-sonnet-5-6"
@@ -28,16 +30,12 @@ jobs:
           export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS="1"
           export CLAUDE_CODE_ATTRIBUTION_HEADER="0"
           export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"
+          export ANTHROPIC_LOG="debug"
           set +e
-          echo "--- simple prompt"
-          time timeout 180 claude -p "Reply with the single word ok" --output-format text --max-turns 1 > /tmp/out1.txt 2> /tmp/err1.txt
+          time timeout 120 claude -p "Reply with the single word ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
           echo "EXIT1=$?"
+          echo "--- stdout"
           cat /tmp/out1.txt
-          tail -20 /tmp/err1.txt
-          echo "hello-from-readme" > README.md
-          echo "--- tool prompt"
-          time timeout 240 claude -p "Use the Read tool to read README.md, then reply with the word inside it." --output-format text --max-turns 4 --allowedTools Read > /tmp/out2.txt 2> /tmp/err2.txt
-          echo "EXIT2=$?"
-          cat /tmp/out2.txt
-          tail -30 /tmp/err2.txt
+          echo "--- stderr tail"
+          tail -80 /tmp/err1.txt
           exit 1
