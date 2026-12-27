@@ -113,6 +113,8 @@ env.update(
         # prompt-attribution block Claude Code would otherwise send.
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
         "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+        # A tool request may wait out Pollinations' 45-second free window.
+        "API_TIMEOUT_MS": "600000",
     }
 )
 settings["env"] = env
@@ -148,6 +150,7 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL="{os.environ['ANTHROPIC_MODEL_VALUE']}"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="{os.environ['ANTHROPIC_MODEL_VALUE']}"
 export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
 export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+export API_TIMEOUT_MS=600000
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
 {end_marker}
 """
