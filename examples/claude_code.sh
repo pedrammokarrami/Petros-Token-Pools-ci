@@ -8,6 +8,7 @@
 # ANTHROPIC_AUTH_TOKEN is accepted. Use a Claude Code model id the CLI knows;
 # the gateway maps this unregistered Anthropic id to petros-auto.
 set -euo pipefail
+unset ANTHROPIC_API_KEY
 export ANTHROPIC_BASE_URL="${PETROS_ORIGIN:-https://aipetros.xyz}"
 export ANTHROPIC_AUTH_TOKEN="${PETROS_API_KEY:-petros-open}"
 export ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}"

@@ -142,6 +142,7 @@ text = path.read_text(encoding="utf-8") if path.exists() else ""
 start = "# >>> petros claude code >>>"
 end_marker = "# <<< petros claude code <<<"
 block = f"""{start}
+unset ANTHROPIC_API_KEY
 export ANTHROPIC_BASE_URL="{os.environ['ANTHROPIC_BASE_URL_VALUE']}"
 export ANTHROPIC_AUTH_TOKEN="{os.environ['ANTHROPIC_AUTH_TOKEN_VALUE']}"
 export ANTHROPIC_MODEL="{os.environ['ANTHROPIC_MODEL_VALUE']}"
