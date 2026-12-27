@@ -9,55 +9,98 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Probe Pollinations directly with the large Claude Code payload
+      - name: Install Claude Code
         run: |
-          pip install --quiet httpx
-          python - <<'PY'
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Capture the Claude Code request against a local mock
+        run: |
+          python3 - <<'PY' > /tmp/mock.log 2>&1 &
           import json
-          import time
-          import httpx
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-          url = "https://text.pollinations.ai/openai"
-          tools = [
-              {
-                  "type": "function",
-                  "function": {
-                      "name": "Read",
-                      "description": "Read a file",
-                      "parameters": {
-                          "type": "object",
-                          "properties": {"file_path": {"type": "string"}},
-                          "required": ["file_path"],
-                      },
-                  },
-              }
-          ]
-          for label, system_text in (
-              ("small", "You are Claude Code."),
-              ("large", "You are Claude Code. " + ("Context. " * 2500)),
-          ):
-              payload = {
-                  "model": "openai-fast",
-                  "messages": [
-                      {"role": "system", "content": system_text},
-                      {"role": "user", "content": "Reply with the single word ok"},
-                  ],
-                  "max_tokens": 64,
-                  "stream": False,
-                  "private": True,
-                  "referrer": "aipetros-xyz",
-                  "tools": tools,
-                  "tool_choice": "auto",
-              }
-              started = time.time()
-              try:
-                  r = httpx.post(url, json=payload, timeout=90, headers={"Accept": "application/json"})
-                  print(label, "SIZE", len(json.dumps(payload)), "STATUS", r.status_code, "ELAPSED", round(time.time() - started, 1), "RETRY", r.headers.get("retry-after"), "BODY", r.text[:500].replace("\n", " "), flush=True)
-              except Exception as exc:  # noqa: BLE001
-                  print(label, "ERROR", type(exc).__name__, str(exc)[:300], flush=True)
-              time.sleep(2)
+          class H(BaseHTTPRequestHandler):
+              def log_message(self, *args):
+                  pass
+              def _json(self, status, obj):
+                  data = json.dumps(obj).encode()
+                  self.send_response(status)
+                  self.send_header("content-type", "application/json")
+                  self.send_header("content-length", str(len(data)))
+                  self.end_headers()
+                  self.wfile.write(data)
+              def do_POST(self):
+                  length = int(self.headers.get("content-length") or 0)
+                  raw = self.rfile.read(length)
+                  print("POST", self.path, "bytes", len(raw), flush=True)
+                  try:
+                      body = json.loads(raw or b"{}")
+                  except Exception:
+                      body = {}
+                  with open("/tmp/req.json", "wb") as fh:
+                      fh.write(raw)
+                  if "/count_tokens" in self.path:
+                      self._json(200, {"input_tokens": 100})
+                      return
+                  if body.get("stream"):
+                      events = [
+                          ("message_start", {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant", "model": body.get("model", "x"), "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 0}}}),
+                          ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                          ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}}),
+                          ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+                          ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 1}}),
+                          ("message_stop", {"type": "message_stop"}),
+                      ]
+                      payload = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events).encode()
+                      self.send_response(200)
+                      self.send_header("content-type", "text/event-stream")
+                      self.send_header("content-length", str(len(payload)))
+                      self.end_headers()
+                      self.wfile.write(payload)
+                      return
+                  self._json(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": body.get("model", "x"), "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+          ThreadingHTTPServer(("127.0.0.1", 8787), H).serve_forever()
+          PY
+          sleep 1
+          export PATH="$HOME/.local/bin:$PATH"
+          claude --version
+          printf '%s\n' '{"hasCompletedOnboarding": true, "theme": "dark"}' > "$HOME/.claude.json"
+          mkdir -p "$HOME/.claude"
+          export ANTHROPIC_BASE_URL="http://127.0.0.1:8787"
+          export ANTHROPIC_AUTH_TOKEN="petros-open"
+          export ANTHROPIC_MODEL="claude-sonnet-5-6"
+          export ANTHROPIC_DEFAULT_SONNET_MODEL="claude-sonnet-5-6"
+          export ANTHROPIC_DEFAULT_OPUS_MODEL="claude-sonnet-5-6"
+          export ANTHROPIC_DEFAULT_HAIKU_MODEL="claude-sonnet-5-6"
+          export ANTHROPIC_SMALL_FAST_MODEL="claude-sonnet-5-6"
+          export API_TIMEOUT_MS="600000"
+          export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS="1"
+          export CLAUDE_CODE_ATTRIBUTION_HEADER="0"
+          export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"
+          set +e
+          time timeout 60 claude -p "Reply ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
+          echo "EXIT=$?"
+          cat /tmp/out1.txt
+          tail -20 /tmp/err1.txt
+          echo "--- mock log"
+          cat /tmp/mock.log
+          python3 - <<'PY'
+          import json, pathlib
+          path = pathlib.Path('/tmp/req.json')
+          if not path.exists():
+              print('NO_REQUEST')
+              raise SystemExit(1)
+          body = json.loads(path.read_text())
+          system = body.get('system')
+          sys_text = system if isinstance(system, str) else "".join(b.get('text','') for b in (system or []) if isinstance(b, dict))
+          tools = body.get('tools') or []
+          msgs = body.get('messages') or []
+          print('KEYS', sorted(body.keys()))
+          print('SYSTEM_CHARS', len(sys_text))
+          print('TOOLS', len(tools), 'TOOLS_CHARS', len(json.dumps(tools)))
+          print('MESSAGES', len(msgs), 'MESSAGES_CHARS', len(json.dumps(msgs)))
+          print('TOOL_NAMES', [t.get('name') for t in tools if isinstance(t, dict)])
+          print('MODEL', body.get('model'), 'MAX_TOKENS', body.get('max_tokens'), 'STREAM', body.get('stream'))
           raise SystemExit(1)
           PY
