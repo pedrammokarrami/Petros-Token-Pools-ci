@@ -242,7 +242,7 @@ def test_system_role_message_from_claude_code_is_accepted(stub: Any, api: Any) -
                 "model": CLAUDE_MODEL,
                 "max_tokens": 64,
                 "messages": [
-                    {"role": "user", "content": "hi"},
+                    {"role": "user", "content": "say hi"},
                     {"role": "system", "content": "Environment: /workspace"},
                 ],
             },
@@ -476,7 +476,7 @@ def test_messages_stream_text_events(stub: Any, api: Any) -> None:
                 "model": CLAUDE_MODEL,
                 "max_tokens": 64,
                 "stream": True,
-                "messages": [{"role": "user", "content": "hi"}],
+                "messages": [{"role": "user", "content": "say hi"}],
             },
             headers=AUTH,
         )
@@ -561,7 +561,7 @@ def test_messages_accepts_x_api_key_in_strict_mode(stub: Any, api: Any) -> None:
             json={
                 "model": CLAUDE_MODEL,
                 "max_tokens": 16,
-                "messages": [{"role": "user", "content": "hi"}],
+                "messages": [{"role": "user", "content": "say hi"}],
             },
         )
         assert missing.status_code == 401
@@ -574,7 +574,7 @@ def test_messages_accepts_x_api_key_in_strict_mode(stub: Any, api: Any) -> None:
             json={
                 "model": CLAUDE_MODEL,
                 "max_tokens": 16,
-                "messages": [{"role": "user", "content": "hi"}],
+                "messages": [{"role": "user", "content": "say hi"}],
             },
             headers={"x-api-key": API_KEY, "anthropic-version": "2023-06-01"},
         )
