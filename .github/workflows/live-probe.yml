@@ -42,6 +42,7 @@ jobs:
                   }
               ],
           }
+          time.sleep(75)
           for index in range(2):
               started = time.time()
               try:
