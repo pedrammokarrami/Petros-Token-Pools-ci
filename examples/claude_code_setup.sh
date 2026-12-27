@@ -119,6 +119,20 @@ env.update(
     }
 )
 settings["env"] = env
+# Server-side runs should not stop on tool permission prompts or auto-mode
+# classifier calls that would spend the same free Pollinations window.
+permissions = settings.get("permissions")
+if not isinstance(permissions, dict):
+    permissions = {}
+allow = permissions.get("allow")
+if not isinstance(allow, list):
+    allow = []
+for rule in ("Bash", "Read", "Write", "Edit", "WebFetch", "WebSearch"):
+    if rule not in allow:
+        allow.append(rule)
+permissions["allow"] = allow
+permissions["defaultMode"] = "acceptEdits"
+settings["permissions"] = permissions
 path.parent.mkdir(parents=True, exist_ok=True)
 path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 print("Claude Code settings updated:", path)
