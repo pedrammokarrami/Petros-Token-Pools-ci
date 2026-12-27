@@ -197,6 +197,42 @@ def test_tool_request_honors_pollinations_free_limit_retry_after(
         assert [item["provider"] for item in stub.requests] == ["pollinations"]
 
 
+def test_tool_request_waits_out_the_pollinations_free_limit_window(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_PROVIDER_ORDER="pollinations",
+        PETROS_POLLINATIONS_ENABLED="true",
+        PETROS_POLLINATIONS_TOKEN="",
+        PETROS_POLLINATIONS_TIMEOUT="10",
+        PETROS_REQUEST_TIMEOUT="10",
+        PETROS_ROUTER_ENABLED="false",
+    ) as client:
+        stub.queue(
+            "pollinations",
+            {
+                "mode": "error",
+                "status": 402,
+                "message": "Free limit reached: 1 reply every 45 seconds per network. Retry after 1s",
+                "retry_after": 1,
+            },
+        )
+        stub.queue("pollinations", {"content": "answered after the window"})
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "Read README.md"}],
+                "tools": TOOLS,
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["content"][0]["text"] == "answered after the window"
+        assert [item["provider"] for item in stub.requests] == ["pollinations", "pollinations"]
+
+
 def test_messages_tools_round_trip(stub: Any, api: Any) -> None:
     tool_call = {
         "id": "call_1",

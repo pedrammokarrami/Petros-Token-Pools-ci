@@ -16,7 +16,10 @@
   When the request carries tools, providers that cannot call tools (AI Horde,
   DuckDuckGo, AIFreeForever) are skipped; if no tool-capable provider is
   available the request fails with `503 model_unavailable` and a `Retry-After`
-  instead of returning a tool-less answer.
+  instead of returning a tool-less answer. For a tool-bearing request,
+  Pollinations classic waits out its anonymous 45-second window in place once
+  (up to 50 seconds, inside the request timeout) instead of returning the
+  `402 FREE_LIMIT` to Claude Code; non-tool requests fall over immediately.
 - A concrete model id from `GET /v1/models` is attempted first with its own
   provider, even if its circuit is open. If that attempt fails for any reason
   (balance, auth, rate limit, timeout, server error, empty answer) the request

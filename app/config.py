@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     pollinations_token: str = ""  # optional free token, not required
     pollinations_referrer: str = "petros-token-pools"
     pollinations_timeout: float = 90.0
+    # Pollinations' anonymous window is one reply per 45 seconds; its provider
+    # waits that window in place for tool-bearing requests (Claude Code)
+    # instead of failing them on the first 402 FREE_LIMIT.
     # The Pollinations gateway serves its whole catalog and needs the token.
     pollinations_gateway_base: str = "https://gen.pollinations.ai/v1"
     pollinations_gateway_model: str = "openai/gpt-6.3-astra"

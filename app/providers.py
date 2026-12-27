@@ -993,6 +993,7 @@ class PollinationsProvider(OpenAICompatibleProvider):
     title = "Pollinations (keyless)"
     endpoint = "/openai"
     keyless = True
+    free_limit_max_wait_s = 50.0
 
     @property
     def key(self) -> str:
@@ -1030,6 +1031,111 @@ class PollinationsProvider(OpenAICompatibleProvider):
             [self.settings.pollinations_model or "openai-fast"],
             note="keyless",
         )
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
+    ) -> CompletionResult:
+        result = await super().complete(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            tools=tools,
+            tool_choice=tool_choice,
+        )
+        if not tools:
+            return result
+        wait = self._free_limit_wait(result, timeout)
+        if wait is None:
+            return result
+        await asyncio.sleep(wait)
+        return await super().complete(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=max(5.0, float(timeout) - wait),
+            tools=tools,
+            tool_choice=tool_choice,
+        )
+
+    async def stream(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        temperature: Optional[float],
+        max_tokens: int,
+        timeout: float,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
+    ) -> AsyncIterator[StreamEvent]:
+        if not tools:
+            async for event in super().stream(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                tools=tools,
+                tool_choice=tool_choice,
+            ):
+                yield event
+            return
+        emitted = False
+        wait = None
+        try:
+            async for event in super().stream(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                tools=tools,
+                tool_choice=tool_choice,
+            ):
+                emitted = True
+                yield event
+            return
+        except ProviderCallError as exc:
+            if emitted:
+                raise
+            wait = self._free_limit_wait(exc, timeout)
+            if wait is None:
+                raise
+        await asyncio.sleep(wait)
+        async for event in super().stream(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=max(5.0, float(timeout) - wait),
+            tools=tools,
+            tool_choice=tool_choice,
+        ):
+            yield event
+
+    def _free_limit_wait(self, failure: Any, timeout: float) -> Optional[float]:
+        """Seconds to wait for Pollinations' 45s anonymous window, or None."""
+        if getattr(failure, "ok", False):
+            return None
+        error_class = getattr(failure, "error_class", "")
+        retry_after = getattr(failure, "retry_after", None)
+        if error_class != "rate_limited" or not retry_after:
+            return None
+        wait = float(retry_after) + 1.0
+        if wait > self.free_limit_max_wait_s or wait >= float(timeout):
+            return None
+        return wait
 
 
 class PollinationsGatewayProvider(OpenAICompatibleProvider):
