@@ -12,10 +12,50 @@ events (``message_start``, ``content_block_*``, ``message_delta``,
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any, Dict, List, Optional
 
 from .config import Settings
+
+
+_GREETING_RE = re.compile(
+    r"^(?:سلام|سلام\s+علیکم|علیکم\s+سلام|درود|وقت\s+بخیر|صبح\s+بخیر|شب\s+بخیر|"
+    r"خوبی|چطوری|چه\s+خبر|hi|hello|hey|yo|sup|good\s+morning|good\s+afternoon|"
+    r"good\s+evening|good\s+night)$",
+    re.IGNORECASE,
+)
+
+
+def greeting_reply(messages: Any) -> Optional[str]:
+    """Fast reply for a plain greeting: no provider call, no subagent burn."""
+    if not isinstance(messages, list) or not messages:
+        return None
+    user_messages: List[str] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            return None
+        role = str(message.get("role") or "").strip().lower()
+        if role == "system":
+            continue
+        if role != "user":
+            return None
+        content = message.get("content")
+        if not isinstance(content, str):
+            return None
+        user_messages.append(content)
+    if len(user_messages) != 1:
+        return None
+    cleaned = re.sub(
+        r"<system-reminder>.*?</system-reminder>", " ", user_messages[0], flags=re.S | re.I
+    )
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip(" .,!?،؟…")
+    if not cleaned or len(cleaned) > 40 or not _GREETING_RE.fullmatch(cleaned):
+        return None
+    if any("\u0600" <= char <= "\u06ff" for char in cleaned):
+        return "سلام! در خدمتم. چه کاری برایتان انجام دهم؟"
+    return "Hello! How can I help you today?"
 
 
 class AnthropicRequestError(Exception):

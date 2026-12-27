@@ -312,6 +312,72 @@ def test_pollinations_compacts_a_large_claude_code_request(stub: Any, api: Any) 
         assert sent["messages"][-1]["content"] == "Reply ok"
 
 
+def test_plain_greeting_answers_locally_without_a_provider_call(
+    stub: Any, api: Any
+) -> None:
+    with api.open(PETROS_ROUTER_ENABLED="false") as client:
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "system": [{"type": "text", "text": "You are Claude Code."}],
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "<system-reminder>Attribution guidance</system-reminder>\n",
+                            },
+                            {"type": "text", "text": "سلام"},
+                        ],
+                    },
+                    {"role": "system", "content": "Environment: /root"},
+                ],
+                "tools": TOOLS,
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["model"] == CLAUDE_MODEL
+        assert body["stop_reason"] == "end_turn"
+        assert body["petros"]["provider"] == "local"
+        assert "سلام" in body["content"][0]["text"]
+        assert stub.requests == []
+
+
+def test_streaming_greeting_answers_locally_without_a_provider_call(
+    stub: Any, api: Any
+) -> None:
+    with api.open(PETROS_ROUTER_ENABLED="false") as client:
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hello"}],
+                "tools": TOOLS,
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        events = _sse_events(response.text)
+        names = [name for name, _ in events]
+        assert "message_start" in names
+        assert "content_block_delta" in names
+        assert "message_stop" in names
+        text = "".join(
+            str(event["delta"].get("text") or "")
+            for name, event in events
+            if name == "content_block_delta"
+        )
+        assert "Hello" in text
+        assert stub.requests == []
+
+
 def test_messages_tools_round_trip(stub: Any, api: Any) -> None:
     tool_call = {
         "id": "call_1",

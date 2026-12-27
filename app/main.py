@@ -57,6 +57,7 @@ from .anthropic_api import (
     error_body as anthropic_error_body,
     error_type_for_status as anthropic_error_type,
     estimate_input_tokens as estimate_anthropic_tokens,
+    greeting_reply,
     parse_anthropic_request,
     sse_event as anthropic_sse_event,
 )
@@ -974,6 +975,83 @@ def create_app() -> FastAPI:
                 else settings.default_model
             )
             await _check_rate_limit(request, auth.key_id)
+            greeting = greeting_reply(parsed["messages"])
+            if greeting:
+                message_id = "msg_" + uuid.uuid4().hex
+                usage = {"input_tokens": 8, "output_tokens": max(1, len(greeting) // 4)}
+                petros = {
+                    "request_id": request_id,
+                    "requested_model": requested_model,
+                    "provider": "local",
+                    "model": "greeting",
+                    "failover_from": [],
+                    "attempts": 0,
+                    "cost_usd": 0.0,
+                    "elapsed_ms": 0,
+                    "stream": bool(parsed["stream"]),
+                }
+                if parsed["stream"]:
+                    events = [
+                        anthropic_sse_event(
+                            "message_start",
+                            {
+                                "message": {
+                                    "id": message_id,
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "model": requested_model,
+                                    "content": [],
+                                    "stop_reason": None,
+                                    "stop_sequence": None,
+                                    "usage": {"input_tokens": usage["input_tokens"], "output_tokens": 0},
+                                },
+                                "petros": petros,
+                            },
+                        ),
+                        anthropic_sse_event(
+                            "content_block_start",
+                            {"index": 0, "content_block": {"type": "text", "text": ""}},
+                        ),
+                        anthropic_sse_event(
+                            "content_block_delta",
+                            {"index": 0, "delta": {"type": "text_delta", "text": greeting}},
+                        ),
+                        anthropic_sse_event("content_block_stop", {"index": 0}),
+                        anthropic_sse_event(
+                            "message_delta",
+                            {
+                                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                                "usage": {"output_tokens": usage["output_tokens"]},
+                            },
+                        ),
+                        anthropic_sse_event("message_stop", {"type": "message_stop"}),
+                    ]
+                    return StreamingResponse(
+                        iter(events),
+                        media_type="text/event-stream",
+                        headers={
+                            "Cache-Control": "no-cache",
+                            "Connection": "keep-alive",
+                            "X-Accel-Buffering": "no",
+                            "x-request-id": request_id,
+                            "request-id": request_id,
+                        },
+                    )
+                return JSONResponse(
+                    status_code=200,
+                    content={
+                        "id": message_id,
+                        "type": "message",
+                        "role": "assistant",
+                        "model": requested_model,
+                        "content": [{"type": "text", "text": greeting}],
+                        "stop_reason": "end_turn",
+                        "stop_sequence": None,
+                        "usage": usage,
+                        "petros": petros,
+                    },
+                    headers={"x-request-id": request_id, "request-id": request_id},
+                )
             if parsed["stream"]:
                 generator = pool.stream_chat(
                     requested_model=pool_model,
