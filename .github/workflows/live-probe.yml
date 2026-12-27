@@ -11,9 +11,9 @@ jobs:
     steps:
       - name: Install Claude Code
         run: |
-          curl -fsSL https://claude.ai/install.sh | bash
+          time (curl -fsSL https://claude.ai/install.sh | bash)
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Run Claude Code headless against the live Petros gateway
+      - name: Run headless Claude Code against the live Petros gateway
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           claude --version
@@ -27,13 +27,17 @@ jobs:
           export API_TIMEOUT_MS="600000"
           export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS="1"
           export CLAUDE_CODE_ATTRIBUTION_HEADER="0"
-          export ANTHROPIC_LOG="debug"
+          export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"
           set +e
-          timeout 200 claude -p "Reply with the single word ok" --output-format text --max-turns 1 > /tmp/claude-out.txt 2> /tmp/claude-err.txt
-          code=$?
-          echo "EXIT=$code"
-          echo "--- stdout"
-          cat /tmp/claude-out.txt
-          echo "--- stderr tail"
-          tail -120 /tmp/claude-err.txt
+          echo "--- simple prompt"
+          time timeout 180 claude -p "Reply with the single word ok" --output-format text --max-turns 1 > /tmp/out1.txt 2> /tmp/err1.txt
+          echo "EXIT1=$?"
+          cat /tmp/out1.txt
+          tail -20 /tmp/err1.txt
+          echo "hello-from-readme" > README.md
+          echo "--- tool prompt"
+          time timeout 240 claude -p "Use the Read tool to read README.md, then reply with the word inside it." --output-format text --max-turns 4 --allowedTools Read > /tmp/out2.txt 2> /tmp/err2.txt
+          echo "EXIT2=$?"
+          cat /tmp/out2.txt
+          tail -30 /tmp/err2.txt
           exit 1
