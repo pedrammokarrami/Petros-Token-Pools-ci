@@ -38,6 +38,38 @@ restrict it. Allowed methods are `GET`, `POST`, `OPTIONS` and the preflight
 permits the `Authorization`, `Content-Type`, `Idempotency-Key` and
 `X-Request-Id` headers.
 
+## Provider routing policy (current)
+
+`petros-auto` (the default model) uses only keyless providers, in this order:
+
+```text
+kilo, pollinations, aihorde, freecode
+```
+
+1. **Kilo Gateway free models** (`https://ai-gateway.kilo.ai/api/v1`) are primary:
+   no API key is sent at all, tool calling is supported and the context window is
+   large (524K for `upstage/solar-mini-4-5-free`, 262K for
+   `recursive/flint-v1.1:free`, 256K for `kilo-auto/free`). The first configured
+   model is the routing model; all three are listed by `GET /v1/models` and can
+   be requested explicitly. Typical responses take about 1–3 seconds.
+2. **Pollinations classic** (`pollinations`, `openai-fast`) is the first fallback.
+   It is free and keyless but has two constraints: a 45-second anonymous window
+   and a 16,000-character prompt cap counting messages and tools. For large
+   requests (such as Claude Code), Petros compacts tools to a minimal schema and
+   clips messages/system text only when this fallback is used. With `tools` in
+   the request it also waits out the 45-second window inside the request instead
+   of failing immediately.
+3. **AI Horde** (`aihorde`) is the text-only fallback; it is skipped when tools
+   are present so Claude Code does not receive a tool-less answer.
+4. **freecode.sh** (`freecode`) is last; without its account key it returns 401,
+   which is treated as a provider-level failure and failed over.
+
+Providers are interleaved round-robin and capped by `PETROS_MAX_ATTEMPTS`.
+No tokened/balance-backed provider (`pollinations_gateway`, DeepSeek, etc.) is
+in the default chain. A plain greeting message (`hello`, `hi`, `سلام`, `درود`,
+...) with no prior turns is answered locally with `petros.provider: "local"`
+and never calls a provider.
+
 ## `POST /v1/chat/completions`
 
 OpenAI-compatible chat completions. Streaming (SSE) and non-streaming are both
@@ -150,9 +182,19 @@ Code (or any Anthropic SDK) can code through the gateway. No API key is needed
 Anthropic's `x-api-key` header, and `anthropic-version` is accepted (ignored).
 
 - **Model mapping:** a model id the gateway knows is used as is (e.g.
-  `petros-auto`, `deepseek-flash`); an unknown Claude name such as
-  `claude-sonnet-5-6` is routed to `petros-auto` and the response
-  echoes the requested model name.
+  `petros-auto`, `upstage/solar-mini-4-5-free`); an unknown Claude name such as
+  `claude-sonnet-5-6` is routed to `petros-auto` and the response echoes the
+  requested model name.
+- **System-role messages:** besides the top-level `system` field, Claude Code
+  can send a message with `role: "system"` inside `messages`; it is accepted and
+  merged with the system prompt.
+- **Greeting fast path:** a plain greeting with no prior turns (with or without
+  `<system-reminder>` wrappers) is answered locally as an Anthropic message or
+  SSE stream (`petros.provider: "local"`), spending no provider request.
+- **Large prompts:** Kilo accepts the full Claude Code prompt as-is. If the
+  request falls back to Pollinations classic, Petros compacts tools (name,
+  short description, type/required/properties) and clips messages/system text
+  under the free 16,000-character cap automatically; no client change is needed.
 - **Request fields:** `messages` (string or Anthropic content blocks: `text`,
   `image` base64/url, `tool_use`, `tool_result`), `system` (string or text
   blocks), `tools` (`name`, `description`, `input_schema` → OpenAI function

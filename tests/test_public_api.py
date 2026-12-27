@@ -17,6 +17,9 @@ def test_v1_index_and_docs_are_public(api: Any) -> None:
         assert body["endpoints"]["chat_completions"] == "POST /v1/chat/completions"
         assert body["endpoints"]["models"] == "GET /v1/models"
         assert body["endpoints"]["docs"] == "/v1/docs"
+        assert body["routing_policy"]["primary_provider"] == "kilo"
+        assert body["routing_policy"]["auto_order"][0] == "kilo"
+        assert "greeting_fast_path" in body["routing_policy"]
 
         docs = client.get("/v1/docs")
         assert docs.status_code == 200
@@ -25,7 +28,12 @@ def test_v1_index_and_docs_are_public(api: Any) -> None:
 
         schema = client.get("/v1/openapi.json")
         assert schema.status_code == 200
-        paths = schema.json()["paths"]
+        schema_body = schema.json()
+        description = schema_body["info"]["description"]
+        assert "Kilo Gateway" in description
+        assert "/v1/messages" in description
+        assert "Pollinations" in description
+        paths = schema_body["paths"]
         assert "/v1" in paths
         assert "/v1/chat/completions" in paths
         assert "/v1/models" in paths

@@ -3,11 +3,13 @@
 ## How providers are selected
 
 - `petros-auto` (default model) builds a candidate chain from
-  `PETROS_PROVIDER_ORDER` (default `freecode,pollinations,aihorde`): each
+  `PETROS_PROVIDER_ORDER` (default `kilo,pollinations,aihorde,freecode`): each
   configured provider contributes its routing models in its own preference
   order, interleaved round-robin across providers so every provider's first
-  model is tried before any provider's second model. This default deliberately
-  avoids tokened/account-backed providers; add those explicitly to
+  model is tried before any provider's second model. Kilo Gateway free models
+  are primary (keyless, tool calling, large context, no 45s/16k limit);
+  Pollinations classic, AI Horde and freecode.sh are fallbacks. This default
+  deliberately avoids tokened/account-backed providers; add those explicitly to
   `PETROS_PROVIDER_ORDER` only when their use is intended. FreeCode may return
   401 without its account credential, in which case the pool continues to the
   next keyless provider and skips the remaining FreeCode models for that
@@ -169,6 +171,7 @@ visible per provider under `daily_quota` in `GET /admin/health`.
 | `aihorde` | none (anonymous key `0000000000`, no signup) | `PETROS_AIHORDE_MODEL` (default `aihorde-auto`) | `POST /generate/text/async` then poll `GET /generate/text/status/{id}` |
 | `freegateway` | optional (`PETROS_FREE_GATEWAY_API_KEY`) | `PETROS_FREE_GATEWAY_MODELS` | OpenAI-compatible; needs `PETROS_FREE_GATEWAY_BASE` |
 | `freecode` | none (optional `PETROS_FREECODE_API_KEY` / panel key) | `PETROS_FREECODE_MODELS` (default `free,muse-ember,gpt-astra,ergo,gemini-neon`) | OpenAI-compatible at `https://freecode.sh/api/v1`; keyless like the other free sites, coding tasks prefer it; a refusal rests it and the request fails over |
+| `kilo` | none (`KILO_API_KEY` optional) | `PETROS_KILO_MODELS` (default `upstage/solar-mini-4-5-free,recursive/flint-v1.1:free,kilo-auto/free`) | OpenAI-compatible at `https://ai-gateway.kilo.ai/api/v1`; public free models, tool calling, large context, no key needed; first in default auto-routing |
 
 Keyless sites (`pollinations`, `duckduckgo`, `aifreeforever`, `aihorde`) are
 enabled by their `PETROS_*_ENABLED` flags and need no provider key at all. The

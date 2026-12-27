@@ -237,19 +237,24 @@ claude
 ترتیب پیش‌فرض کد و سرور (قابل تغییر با `PETROS_PROVIDER_ORDER`) عمداً فقط providerهای بدون credential حساب را می‌آورد:
 
 ```text
-freecode,pollinations,aihorde
+kilo,pollinations,aihorde,freecode
 ```
 
-- `freecode` روی `https://freecode.sh/api/v1` برای کار کدنویسی اول امتحان می‌شود؛ آخرین probe بدون account key پاسخ 401 داده است، بنابراین در این حالت pool به بعدی می‌رود و بقیهٔ مدل‌های freecode را در همان درخواست رد می‌کند.
-- کاندیدها بین ارائه‌دهنده‌ها به‌صورت round-robin درهم می‌آیند: اولین مدل هر ارائه‌دهنده قبل از مدل دوم هر ارائه‌دهنده امتحان می‌شود، تا چند مدل یک ارائه‌دهنده سهم `PETROS_MAX_ATTEMPTS` را پر نکند و مانع failover به ارائه‌دهندهٔ بعدی نشود.
-- `pollinations_gateway` به `PETROS_POLLINATIONS_TOKEN` نیاز دارد و ممکن است موجودی حساب مصرف کند؛ در ترتیب خودکار پیش‌فرض نیست. توکن مشترک `PETROS_POLLINATIONS_TOKEN` و کلیدهای panel برای `pollinations` هم اگر تنظیم شوند توسط مسیر کلاسیک فرستاده می‌شوند؛ نصب aipetros این توکن و key ring را پاک می‌کند و خالی بودن credentialها را از `/admin/provider-keys` بررسی می‌کند.
+- **`kilo` (Kilo Gateway free)** اول است: `https://ai-gateway.kilo.ai/api/v1` بدون هیچ API key کار می‌کند، tool calling دارد و context بزرگ دارد (`upstage/solar-mini-4-5-free` با ۵۲۴K، `recursive/flint-v1.1:free` با ۲۶۲K، `kilo-auto/free` با ۲۵۶K). پاسخ‌ها معمولاً ۱ تا ۳ ثانیه‌اند و درخواست کامل Claude Code بدون فشرده‌سازی یا صبر ۴۵ثانیه‌ای به آن می‌رسد.
+- **`pollinations` (کلاسیک، `openai-fast`)** fallback اول است؛ رایگان و بدون کلید اما پنجرهٔ ۴۵ثانیه‌ای و سقف ۱۶٬۰۰۰ کاراکتر (messages + tools) دارد. فقط وقتی این fallback استفاده شود Petros ابزارها را فشرده و متن system/پیام‌ها را کوتاه می‌کند و برای درخواست‌های tool دار پنجرهٔ ۴۵ثانیه‌ای را داخل همان درخواست صبر می‌کند.
+- **`aihorde`** fallback متنی است و در درخواست‌های دارای `tools` رد می‌شود تا Claude Code پاسخ بدون tool نگیرد.
+- **`freecode`** آخر است؛ بدون account key پاسخ 401 می‌دهد که provider-level محسوب و به بعدی fail over می‌شود.
+- کاندیدها بین ارائه‌دهنده‌ها به‌صورت round-robin درهم می‌آیند: اولین مدل هر ارائه‌دهنده قبل از مدل دوم هر ارائه‌دهنده امتحان می‌شود.
+- `pollinations_gateway` به `PETROS_POLLINATIONS_TOKEN` نیاز دارد و ممکن است موجودی حساب مصرف کند؛ در ترتیب خودکار پیش‌فرض نیست. نصب aipetros توکن و key ring را پاک می‌کند.
 - providerهای token/account-backed فقط با تغییر صریح `PETROS_PROVIDER_ORDER` وارد auto-routing می‌شوند.
+- پیام‌های سلام ساده (`سلام`, `درود`, `hi`, `hello`, ...) در صورت نبود تاریخچه با یک fast path محلی جواب می‌گیرند (`petros.provider: "local"`) و هیچ درخواستی به provider نمی‌فرستند.
 - ترتیب واقعی و مدل‌های فعال را همیشه می‌توانید از `GET /v1/models` ببینید.
 
 ارائه‌دهنده‌های keyless فعال به‌طور پیش‌فرض:
 
 | ارائه‌دهنده | مدل پیش‌فرض | نکته |
 |---|---|---|
+| `kilo` | `upstage/solar-mini-4-5-free` | بدون کلید؛ tools و context بزرگ؛ مدل‌های دیگر: `recursive/flint-v1.1:free`, `kilo-auto/free` |
 | `pollinations` | `openai-fast` | بدون کلید؛ `PETROS_POLLINATIONS_TOKEN` اختیاری ولی مشترک با gateway است |
 | `duckduckgo` | `gpt-4o-mini` | بدون کلید؛ handshake `x-vqd-4` |
 | `aihorde` | `aihorde-auto` | بدون لاگین با کلید عمومی `0000000000`؛ async submit + polling؛ بافر شده |
@@ -260,7 +265,7 @@ freecode,pollinations,aihorde
 - کاندیدها از ترتیب `PETROS_PROVIDER_ORDER` ساخته می‌شوند و بین ارائه‌دهنده‌ها round-robin درهم می‌آیند؛ ارائه‌دهنده‌ی نام‌پیکربندی‌شده، کلیدهای تمام‌شده (`keys_exhausted`)، سهمیه‌ی روزانه‌ی تمام‌شده (`daily_quota`) و مدل‌هایی که مدارشان باز است (`circuit_open`) رد می‌شوند. بعد از خطای provider-level مثل `auth`/`balance`/`forbidden`، بقیه‌ی کاندیدهای همان ارائه‌دهنده در همان درخواست رد می‌شوند.
 - طول زنجیره‌ی تلاش با `PETROS_MAX_ATTEMPTS` (پیش‌فرض ۳) محدود می‌شود.
 - خطاهای سمت درخواست (`invalid_request`, `content_blocked`) تلاش را متوقف می‌کنند؛ خطاهای موقت/شبکه/تایم‌اوت به کاندید بعدی می‌روند.
-- اگر درخواست `tools` داشته باشد، providerهایی که tool-calling ندارند (`aihorde`, `duckduckgo`, `aifreeforever`) رد می‌شوند؛ اگر هیچ provider دارای tool در دسترس نباشد پاسخ `503 model_unavailable` با `Retry-After` است، نه پاسخ بدون tool. پاسخ `402 FREE_LIMIT` پولینیشنز به‌جای `balance` به‌صورت `rate_limited` با `Retry-After` خودش مدیریت می‌شود.
+- اگر درخواست `tools` داشته باشد، providerهایی که tool-calling ندارند (`aihorde`, `duckduckgo`, `aifreeforever`) رد می‌شوند؛ اگر هیچ provider دارای tool در دسترس نباشد پاسخ `503 model_unavailable` با `Retry-After` است، نه پاسخ بدون tool. درخواست‌های tool دار اول به `kilo` می‌روند که سقف ۱۶K ندارد؛ فقط در fallback پولینیشنز `402 FREE_LIMIT` به‌صورت `rate_limited` با `Retry-After` مدیریت می‌شود و متن فشرده می‌شود. پیام سلام ساده هم با fast path محلی جواب می‌گیرد.
 - خروجی همیشه `petros.provider`، `petros.model`، `petros.attempts` و `petros.failover_from` را نشان می‌دهد.
 - `petros.router` زنجیره‌ی روتر را هم نشان می‌دهد: `attempts` و `tried` (هر مدل روتری که شکست خورد با `error_class`). اگر یک مدل روتر به هر دلیلی شکست بخورد، مدل روتر بعدی پرسیده می‌شود و تنها وقتی همه شکست بخورند ترتیب ارائه‌دهنده‌ها جایگزین می‌شود؛ برای وظایف کدنویسی، freecode.sh (اگر پیکربندی شده باشد) اول پرسیده می‌شود.
 
@@ -717,7 +722,8 @@ console.log(text);
 | `PETROS_MAX_TOKENS_CAP` | سقف `max_tokens` (۸۱۹۲) |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | سقف درخواست هر کلید در دقیقه؛ `0` = نامحدود |
 | `PETROS_IDEMPOTENCY_TTL_S` | مدت نگهداری پاسخ idempotent (۳۶۰۰ ثانیه) |
-| `PETROS_PROVIDER_ORDER` | ترتیب ارائه‌دهنده‌ها در `petros-auto` (پیش‌فرض: `freecode,pollinations,aihorde`؛ providerهای token/account-backed باید صریحاً opt-in شوند) |
+| `PETROS_PROVIDER_ORDER` | ترتیب ارائه‌دهنده‌ها در `petros-auto` (پیش‌فرض: `kilo,pollinations,aihorde,freecode`؛ Kilo بدون کلید اول است و providerهای token/account-backed باید صریحاً opt-in شوند) |
+| `PETROS_KILO_ENABLED`, `PETROS_KILO_BASE`, `PETROS_KILO_API_KEY`, `PETROS_KILO_MODELS`, `PETROS_KILO_TIMEOUT` | Kilo Gateway (`https://ai-gateway.kilo.ai/api/v1`) بدون کلید؛ مدل‌های رایگان `upstage/solar-mini-4-5-free`, `recursive/flint-v1.1:free`, `kilo-auto/free` با پشتیبانی tools و context بزرگ |
 | `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS` | روتر مدل اول برای `petros-auto` (GrexLabs بدون کلید)؛ اگر یک مدل روتر به هر دلیلی شکست بخورد، مدل روتر بعدی در زنجیره پرسیده می‌شود |
 | `PETROS_ROUTER_FALLBACK_MODELS` | مدل‌های روتر جایگزین روی همان `PETROS_ROUTER_BASE` (با کاما) |
 | `PETROS_ROUTER_CHAIN` | منابع روتر اضافه، جداشده با `;` به شکل `name=base|model` یا `name=base|model|KEY_ENV_VAR` |

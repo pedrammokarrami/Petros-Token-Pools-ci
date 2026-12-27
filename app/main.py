@@ -592,8 +592,19 @@ def create_app() -> FastAPI:
         title="Petros Token Pools",
         version=__version__,
         description=(
-            "OpenAI-compatible AI API provider: POST /v1/chat/completions (streaming and "
-            "non-streaming), GET /v1/models. Provider keys stay on the server."
+            "Open, keyless AI gateway with OpenAI-compatible and Anthropic-compatible endpoints:\n\n"
+            "* `POST /v1/chat/completions` — streaming and non-streaming chat completions\n"
+            "* `POST /v1/messages` — Anthropic Messages API for Claude Code (streaming, tools, system messages)\n"
+            "* `POST /v1/messages/count_tokens` — approximate Anthropic input token estimate\n"
+            "* `GET /v1/models` — configured models\n\n"
+            "**Routing policy (`petros-auto`, current):** the keyless **Kilo Gateway free models** are tried first "
+            "(`upstage/solar-mini-4-5-free`, `recursive/flint-v1.1:free`, `kilo-auto/free` — no API key, tool calling, "
+            "large context, ~1s responses). Fallbacks in order: Pollinations classic (`openai-fast`), AI Horde, "
+            "then freecode.sh. No tokened or balance-backed provider is in the default chain.\n\n"
+            "**Limits and adaptation:** Kilo accepts full Claude Code prompts as-is. Only the Pollinations fallback "
+            "compacts tools and messages under its free 16,000-character cap and waits out its 45-second anonymous "
+            "window inside the request. Plain greetings (`hello`, `hi`, `سلام`, ...) are answered instantly by a "
+            "local fast path without spending a provider request. Provider keys and credentials stay on the server."
         ),
         lifespan=lifespan,
         docs_url="/docs" if boot_settings.docs_enabled else None,
@@ -765,6 +776,17 @@ def create_app() -> FastAPI:
                 "docs": "/v1/docs" if settings.docs_enabled else None,
                 "openapi": "/v1/openapi.json" if settings.docs_enabled else None,
             },
+            "routing_policy": {
+                "auto_model": settings.default_model,
+                "auto_order": settings.provider_order_list,
+                "primary_provider": "kilo",
+                "primary_note": "keyless Kilo Gateway free models: tools, large context, no key",
+                "fallbacks": ["pollinations", "aihorde", "freecode"],
+                "pollinations_fallback": (
+                    "compacts large prompts under the free 16k cap and waits out its 45s window"
+                ),
+                "greeting_fast_path": "local, no provider request",
+            },
         }
 
     if boot_settings.docs_enabled:
@@ -810,6 +832,7 @@ def create_app() -> FastAPI:
     async def list_models(
         request: Request, auth: AuthContext = Depends(require_api_key)
     ) -> Dict[str, Any]:
+        """List the configured models (keyless Kilo Gateway free models first)."""
         pool: ProviderPool = request.app.state.pool
         await pool.keyring.refresh()
         return {"object": "list", "data": pool.model_catalog()}
@@ -818,6 +841,7 @@ def create_app() -> FastAPI:
     async def chat_completions(
         request: Request, auth: AuthContext = Depends(require_api_key)
     ):
+        """OpenAI-compatible chat completions; `petros-auto` routes to Kilo Gateway free models first."""
         settings = _settings_of(request)
         pool: ProviderPool = request.app.state.pool
         store: StateStore = request.app.state.store
