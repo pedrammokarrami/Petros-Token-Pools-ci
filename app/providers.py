@@ -317,6 +317,8 @@ def classify_failure(status: int, error_text: str, timed_out: bool = False) -> s
     if status == 401:
         return "auth"
     if status == 402:
+        if "free limit" in text or "retry after" in text:
+            return "rate_limited"
         return "balance"
     if status == 403:
         return "forbidden"
@@ -544,6 +546,7 @@ class OpenAICompatibleProvider:
     title: str = ""
     endpoint: str = "/v1/chat/completions"
     keyless: bool = False
+    supports_tools: bool = True
     keyring: Any = None
 
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
@@ -1099,6 +1102,7 @@ class DuckDuckGoProvider(OpenAICompatibleProvider):
     name = DUCKDUCKGO
     title = "DuckDuckGo AI Chat"
     keyless = True
+    supports_tools = False
 
     @property
     def key(self) -> str:
@@ -1339,6 +1343,7 @@ class AIFreeForeverProvider(OpenAICompatibleProvider):
     name = AIFREE
     title = "AIFreeForever"
     keyless = True
+    supports_tools = False
 
     @property
     def key(self) -> str:
@@ -1652,6 +1657,7 @@ class AIHordeProvider(OpenAICompatibleProvider):
     name = AIHORDE
     title = "AI Horde (keyless)"
     keyless = True
+    supports_tools = False
 
     @property
     def key(self) -> str:

@@ -400,10 +400,10 @@ class HealthTracker:
             return max(1.0, float(self.settings.unavailable_cooldown_seconds))
         if error_class == "rate_limited":
             default = max(1.0, float(self.settings.rate_limit_cooldown_seconds))
+            ceiling = max(default, float(self.settings.unavailable_cooldown_seconds))
             if retry_after:
-                ceiling = max(default, float(self.settings.unavailable_cooldown_seconds))
-                return min(max(default, float(retry_after)), ceiling)
-            return default
+                return min(max(1.0, float(retry_after)), ceiling)
+            return min(default, ceiling)
         base = max(1.0, float(self.settings.cooldown_seconds))
         ceiling = max(base, float(self.settings.unavailable_cooldown_seconds))
         return min(base * (2 ** max(0, failures - 1)), ceiling)
@@ -670,20 +670,29 @@ class ProviderPool:
         return choices
 
     async def _auto_chain(
-        self, state: Dict[str, Any], now: float, skipped: List[Dict[str, str]]
+        self,
+        state: Dict[str, Any],
+        now: float,
+        skipped: List[Dict[str, str]],
+        tools: bool = False,
     ) -> List[Dict[str, str]]:
         """Candidates of ``petros-auto``: provider order, quota and circuits applied.
 
         Providers are interleaved round-robin: every provider's first eligible
         model appears before any provider's second model, so one provider with
         many model ids cannot fill ``PETROS_MAX_ATTEMPTS`` and hide the next
-        provider from failover.
+        provider from failover. When the request carries tools, providers that
+        cannot call them (AI Horde, DuckDuckGo, AIFreeForever) are skipped so
+        Claude Code never receives a tool-less answer after a rate limit.
         """
         provider_routes: List[List[Dict[str, str]]] = []
         for provider_name in self.settings.provider_order_list:
             provider = self.providers[provider_name]
             if not provider.configured:
                 skipped.append({"provider": provider_name, "reason": "not_configured"})
+                continue
+            if tools and not bool(getattr(provider, "supports_tools", True)):
+                skipped.append({"provider": provider_name, "reason": "no_tool_support"})
                 continue
             if not self.keyring.available(
                 provider_name, provider.key, bool(getattr(provider, "keyless", False))
@@ -737,8 +746,9 @@ class ProviderPool:
         now = time.time()
         skipped: List[Dict[str, str]] = []
         max_attempts = max(1, int(self.settings.max_attempts))
+        needs_tools = bool(tools)
         if model == self.settings.default_model:
-            candidates = await self._auto_chain(state, now, skipped)
+            candidates = await self._auto_chain(state, now, skipped, tools=needs_tools)
             router_meta: Optional[Dict[str, Any]] = None
             if messages is not None and self.router.enabled and candidates:
                 decision = await self.router.select(
@@ -806,7 +816,7 @@ class ProviderPool:
         # If it fails for any reason the pool fails over to the auto chain (the
         # provider order petros-auto uses) so the request is not lost.
         explicit = [{"provider": provider_name, "model": model}]
-        fallbacks = await self._auto_chain(state, now, [])
+        fallbacks = await self._auto_chain(state, now, [], tools=needs_tools)
         chain = explicit + [
             candidate
             for candidate in fallbacks
@@ -828,10 +838,18 @@ class ProviderPool:
     ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]], Optional[Dict[str, Any]]]:
         return await self._plan_internal(requested_model, messages, tools)
 
-    def _no_candidates_error(self) -> PoolError:
+    def _no_candidates_error(self, tools: bool = False) -> PoolError:
         configured = any(provider.configured for provider in self.providers.values())
         if not configured:
             return PoolError(503, "provider_not_configured", "No AI provider is configured on this server.")
+        if tools:
+            return PoolError(
+                503,
+                "model_unavailable",
+                "No tool-capable AI provider is currently available; retry shortly.",
+                error_type="overloaded_error",
+                retry_after=max(1, int(self.settings.rate_limit_cooldown_seconds)),
+            )
         return PoolError(503, "model_unavailable", "No model is currently available; retry shortly.")
 
     def _error_from(self, result: CompletionResult) -> PoolError:
@@ -998,11 +1016,11 @@ class ProviderPool:
             model, messages=messages, tools=tools
         )
         if not candidates:
-            raise self._no_candidates_error()
+            raise self._no_candidates_error(tools=bool(tools))
         attempts: List[Dict[str, Any]] = []
         blocked: set = set()
         winner: Optional[CompletionResult] = None
-        last_error = self._no_candidates_error()
+        last_error = self._no_candidates_error(tools=bool(tools))
         for cand in candidates:
             provider_name = cand["provider"]
             model_id = cand["model"]
@@ -1179,10 +1197,10 @@ class ProviderPool:
             model, messages=messages, tools=tools
         )
         if not candidates:
-            raise self._no_candidates_error()
+            raise self._no_candidates_error(tools=bool(tools))
         attempts: List[Dict[str, Any]] = []
         blocked: set = set()
-        last_error = self._no_candidates_error()
+        last_error = self._no_candidates_error(tools=bool(tools))
         stop_all = False
         for cand in candidates:
             provider_name = cand["provider"]

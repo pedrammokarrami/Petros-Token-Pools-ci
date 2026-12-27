@@ -260,6 +260,7 @@ freecode,pollinations,aihorde
 - کاندیدها از ترتیب `PETROS_PROVIDER_ORDER` ساخته می‌شوند و بین ارائه‌دهنده‌ها round-robin درهم می‌آیند؛ ارائه‌دهنده‌ی نام‌پیکربندی‌شده، کلیدهای تمام‌شده (`keys_exhausted`)، سهمیه‌ی روزانه‌ی تمام‌شده (`daily_quota`) و مدل‌هایی که مدارشان باز است (`circuit_open`) رد می‌شوند. بعد از خطای provider-level مثل `auth`/`balance`/`forbidden`، بقیه‌ی کاندیدهای همان ارائه‌دهنده در همان درخواست رد می‌شوند.
 - طول زنجیره‌ی تلاش با `PETROS_MAX_ATTEMPTS` (پیش‌فرض ۳) محدود می‌شود.
 - خطاهای سمت درخواست (`invalid_request`, `content_blocked`) تلاش را متوقف می‌کنند؛ خطاهای موقت/شبکه/تایم‌اوت به کاندید بعدی می‌روند.
+- اگر درخواست `tools` داشته باشد، providerهایی که tool-calling ندارند (`aihorde`, `duckduckgo`, `aifreeforever`) رد می‌شوند؛ اگر هیچ provider دارای tool در دسترس نباشد پاسخ `503 model_unavailable` با `Retry-After` است، نه پاسخ بدون tool. پاسخ `402 FREE_LIMIT` پولینیشنز به‌جای `balance` به‌صورت `rate_limited` با `Retry-After` خودش مدیریت می‌شود.
 - خروجی همیشه `petros.provider`، `petros.model`، `petros.attempts` و `petros.failover_from` را نشان می‌دهد.
 - `petros.router` زنجیره‌ی روتر را هم نشان می‌دهد: `attempts` و `tried` (هر مدل روتری که شکست خورد با `error_class`). اگر یک مدل روتر به هر دلیلی شکست بخورد، مدل روتر بعدی پرسیده می‌شود و تنها وقتی همه شکست بخورند ترتیب ارائه‌دهنده‌ها جایگزین می‌شود؛ برای وظایف کدنویسی، freecode.sh (اگر پیکربندی شده باشد) اول پرسیده می‌شود.
 

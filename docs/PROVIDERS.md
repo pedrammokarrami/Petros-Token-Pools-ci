@@ -13,6 +13,10 @@
   next keyless provider and skips the remaining FreeCode models for that
   request. Models whose circuit is open are skipped, and so is any provider
   whose daily quota is used up. The chain is capped at `PETROS_MAX_ATTEMPTS`.
+  When the request carries tools, providers that cannot call tools (AI Horde,
+  DuckDuckGo, AIFreeForever) are skipped; if no tool-capable provider is
+  available the request fails with `503 model_unavailable` and a `Retry-After`
+  instead of returning a tool-less answer.
 - A concrete model id from `GET /v1/models` is attempted first with its own
   provider, even if its circuit is open. If that attempt fails for any reason
   (balance, auth, rate limit, timeout, server error, empty answer) the request
@@ -28,9 +32,10 @@
   failure moves to the next candidate before any byte is sent to the client.
   Request-side errors (`invalid_request`, `content_blocked`) stop immediately.
 - An upstream `Retry-After` header on a `429` sets the rate-limit cooldown
-  (bounded by `PETROS_RATE_LIMIT_COOLDOWN_SECONDS` and
-  `PETROS_UNAVAILABLE_COOLDOWN_SECONDS`) and is returned to the client when
-  every candidate is rate-limited.
+  (capped by `PETROS_UNAVAILABLE_COOLDOWN_SECONDS`) and is returned to the
+  client when every candidate is rate-limited. Pollinations' anonymous
+  `402 FREE_LIMIT` answer is classified as `rate_limited` (not `balance`) so
+  its `Retry-After` seconds are honored instead of opening a one-hour circuit.
 - Health is tracked per model (`HealthTracker` in `app/pool.py`):
   - transient failures (`timeout`, `network`, `server_error`,
     `rate_limited`, `generation_failed`, `empty_response`) open the circuit

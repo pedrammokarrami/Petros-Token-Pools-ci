@@ -138,6 +138,65 @@ def test_pollinations_token_does_not_select_the_gateway_in_the_default_chain(
         assert stub.requests[-1]["authorization"] == "Bearer pollinations-account-token"
 
 
+def test_tool_request_skips_providers_without_tool_support(stub: Any, api: Any) -> None:
+    with api.open(
+        PETROS_PROVIDER_ORDER="aihorde",
+        PETROS_AIHORDE_ENABLED="true",
+        PETROS_ROUTER_ENABLED="false",
+    ) as client:
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "Read README.md"}],
+                "tools": TOOLS,
+            },
+        )
+
+        assert response.status_code == 503, response.text
+        body = response.json()
+        assert body["error"]["type"] == "api_error"
+        assert "tool-capable" in body["error"]["message"]
+        assert stub.requests == []
+
+
+def test_tool_request_honors_pollinations_free_limit_retry_after(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_PROVIDER_ORDER="pollinations,aihorde",
+        PETROS_POLLINATIONS_ENABLED="true",
+        PETROS_POLLINATIONS_TOKEN="",
+        PETROS_AIHORDE_ENABLED="true",
+        PETROS_ROUTER_ENABLED="false",
+    ) as client:
+        stub.queue(
+            "pollinations",
+            {
+                "mode": "error",
+                "status": 402,
+                "message": "Free limit reached: 1 reply every 45 seconds per network. Retry after 38s",
+                "retry_after": 38,
+            },
+        )
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "Read README.md"}],
+                "tools": TOOLS,
+            },
+        )
+
+        assert response.status_code == 429, response.text
+        assert response.headers.get("retry-after") == "38"
+        body = response.json()
+        assert body["error"]["type"] == "rate_limit_error"
+        assert [item["provider"] for item in stub.requests] == ["pollinations"]
+
+
 def test_messages_tools_round_trip(stub: Any, api: Any) -> None:
     tool_call = {
         "id": "call_1",
