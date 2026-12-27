@@ -13,7 +13,7 @@ jobs:
         run: |
           curl -fsSL https://claude.ai/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Run headless Claude Code against the live Petros gateway
+      - name: Capture the request Claude Code sends to the Petros gateway
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           claude --version
@@ -32,10 +32,20 @@ jobs:
           export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"
           export ANTHROPIC_LOG="debug"
           set +e
-          time timeout 120 claude -p "Reply with the single word ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
-          echo "EXIT1=$?"
-          echo "--- stdout"
-          cat /tmp/out1.txt
-          echo "--- stderr tail"
-          tail -80 /tmp/err1.txt
-          exit 1
+          timeout 15 claude -p "Reply with the single word ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
+          echo "EXIT=$? lines=$(wc -l < /tmp/err1.txt)"
+          python3 - <<'PY'
+          import pathlib, re, json
+          text = pathlib.Path('/tmp/err1.txt').read_text(errors='replace')
+          print('LOG_CHARS', len(text))
+          for marker in ('body:', 'messages:', 'post https://aipetros.xyz'):
+              index = text.find(marker)
+              print('MARKER', marker, 'AT', index)
+              if index >= 0:
+                  print(text[max(0, index - 200): index + 3500])
+                  break
+          # print response/error section near the end
+          print('--- TAIL ---')
+          print(text[-3500:])
+          exit(1)
+          PY
