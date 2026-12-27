@@ -20,6 +20,9 @@
   Pollinations classic waits out its anonymous 45-second window in place once
   (up to 50 seconds, inside the request timeout) instead of returning the
   `402 FREE_LIMIT` to Claude Code; non-tool requests fall over immediately.
+  Pollinations calls are serialized with a lock so concurrent Claude Code
+  requests cannot race for the same window, and a tool request still probes a
+  tool-capable provider whose circuit is resting instead of answering 503.
 - A concrete model id from `GET /v1/models` is attempted first with its own
   provider, even if its circuit is open. If that attempt fails for any reason
   (balance, auth, rate limit, timeout, server error, empty answer) the request

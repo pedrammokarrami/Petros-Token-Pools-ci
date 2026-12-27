@@ -710,7 +710,8 @@ class ProviderPool:
                 )
                 continue
             routes: List[Dict[str, str]] = []
-            for model_id in provider.routes():
+            all_routes = list(provider.routes())
+            for model_id in all_routes:
                 if self.health.eligible(state, provider_name, model_id, now):
                     routes.append({"provider": provider_name, "model": model_id})
                 else:
@@ -723,6 +724,11 @@ class ProviderPool:
                             "error_class": str(entry.get("error_class") or ""),
                         }
                     )
+            if tools and not routes and all_routes:
+                # A tool request has very few providers that can serve it; do
+                # not answer 503 while the only tool-capable provider's circuit
+                # is merely resting. Try its first route as a half-open probe.
+                routes.append({"provider": provider_name, "model": all_routes[0]})
             if routes:
                 provider_routes.append(routes)
         candidates: List[Dict[str, str]] = []

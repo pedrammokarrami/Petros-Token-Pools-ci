@@ -995,6 +995,12 @@ class PollinationsProvider(OpenAICompatibleProvider):
     keyless = True
     free_limit_max_wait_s = 50.0
 
+    def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
+        super().__init__(settings, client)
+        # Claude Code can send more than one request at a time; serialize this
+        # provider so two requests never race for the same 45-second window.
+        self._free_limit_lock = asyncio.Lock()
+
     @property
     def key(self) -> str:
         return (self.settings.pollinations_token or "").strip() or (
@@ -1043,30 +1049,30 @@ class PollinationsProvider(OpenAICompatibleProvider):
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Any = None,
     ) -> CompletionResult:
-        result = await super().complete(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=timeout,
-            tools=tools,
-            tool_choice=tool_choice,
-        )
-        if not tools:
-            return result
-        wait = self._free_limit_wait(result, timeout)
-        if wait is None:
-            return result
-        await asyncio.sleep(wait)
-        return await super().complete(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=max(5.0, float(timeout) - wait),
-            tools=tools,
-            tool_choice=tool_choice,
-        )
+        async with self._free_limit_lock:
+            deadline = time.monotonic() + max(1.0, float(timeout))
+            attempts = 0
+            result: Optional[CompletionResult] = None
+            while True:
+                remaining = max(1.0, deadline - time.monotonic())
+                result = await super().complete(
+                    model=model,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=remaining,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                )
+                if not tools:
+                    return result
+                wait = self._free_limit_wait(result, remaining)
+                if wait is None:
+                    return result
+                attempts += 1
+                if attempts >= 3:
+                    return result
+                await asyncio.sleep(wait)
 
     async def stream(
         self,
@@ -1079,50 +1085,47 @@ class PollinationsProvider(OpenAICompatibleProvider):
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Any = None,
     ) -> AsyncIterator[StreamEvent]:
-        if not tools:
-            async for event in super().stream(
-                model=model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=timeout,
-                tools=tools,
-                tool_choice=tool_choice,
-            ):
-                yield event
-            return
-        emitted = False
-        wait = None
-        try:
-            async for event in super().stream(
-                model=model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=timeout,
-                tools=tools,
-                tool_choice=tool_choice,
-            ):
-                emitted = True
-                yield event
-            return
-        except ProviderCallError as exc:
-            if emitted:
-                raise
-            wait = self._free_limit_wait(exc, timeout)
-            if wait is None:
-                raise
-        await asyncio.sleep(wait)
-        async for event in super().stream(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=max(5.0, float(timeout) - wait),
-            tools=tools,
-            tool_choice=tool_choice,
-        ):
-            yield event
+        async with self._free_limit_lock:
+            if not tools:
+                async for event in super().stream(
+                    model=model,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                ):
+                    yield event
+                return
+            deadline = time.monotonic() + max(1.0, float(timeout))
+            attempts = 0
+            while True:
+                remaining = max(1.0, deadline - time.monotonic())
+                emitted = False
+                try:
+                    async for event in super().stream(
+                        model=model,
+                        messages=messages,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        timeout=remaining,
+                        tools=tools,
+                        tool_choice=tool_choice,
+                    ):
+                        emitted = True
+                        yield event
+                    return
+                except ProviderCallError as exc:
+                    if emitted:
+                        raise
+                    wait = self._free_limit_wait(exc, remaining)
+                    if wait is None:
+                        raise
+                    attempts += 1
+                    if attempts >= 3:
+                        raise
+                    await asyncio.sleep(wait)
 
     def _free_limit_wait(self, failure: Any, timeout: float) -> Optional[float]:
         """Seconds to wait for Pollinations' 45s anonymous window, or None."""
