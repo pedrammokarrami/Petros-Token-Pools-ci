@@ -21,31 +21,50 @@ jobs:
 
           url = "https://aipetros.xyz/v1/chat/completions"
           headers = {"content-type": "application/json"}
-          started = time.time()
-          r = httpx.post(
-              url,
-              json={
-                  "model": "petros-auto",
+          tools = [
+              {
+                  "type": "function",
+                  "function": {
+                      "name": "Read",
+                      "description": "Read a file",
+                      "parameters": {
+                          "type": "object",
+                          "properties": {"file_path": {"type": "string"}},
+                          "required": ["file_path"],
+                      },
+                  },
+              }
+          ]
+          for label, model, use_tools in (
+              ("explicit-notools", "openai-fast", False),
+              ("explicit-tools", "openai-fast", True),
+          ):
+              started = time.time()
+              payload = {
+                  "model": model,
                   "messages": [{"role": "user", "content": "Reply with ok"}],
                   "max_tokens": 16,
-              },
-              headers=headers,
-              timeout=120,
-          )
-          body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-          print(
-              "CALL A no-tools status",
-              r.status_code,
-              "elapsed",
-              round(time.time() - started, 1),
-              "provider",
-              (body.get("petros") or {}).get("provider"),
-              "failover",
-              (body.get("petros") or {}).get("failover_from"),
-              "error",
-              body.get("error"),
-              flush=True,
-          )
+              }
+              if use_tools:
+                  payload["tools"] = tools
+                  payload["tool_choice"] = "auto"
+              r = httpx.post(url, json=payload, headers=headers, timeout=150)
+              body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+              print(
+                  "CALL",
+                  label,
+                  "status",
+                  r.status_code,
+                  "elapsed",
+                  round(time.time() - started, 1),
+                  "retry",
+                  r.headers.get("retry-after"),
+                  "provider",
+                  (body.get("petros") or {}).get("provider"),
+                  "error",
+                  body.get("error"),
+                  flush=True,
+              )
 
           url = "https://aipetros.xyz/v1/messages"
           headers = {
