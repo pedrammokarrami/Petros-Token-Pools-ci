@@ -9,44 +9,81 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Install Claude Code
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Probe a Claude-Code-sized Anthropic tool request
         run: |
-          curl -fsSL https://claude.ai/install.sh | bash
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Capture the request Claude Code sends to the Petros gateway
-        run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          claude --version
-          printf '%s\n' '{"hasCompletedOnboarding": true, "theme": "dark"}' > "$HOME/.claude.json"
-          mkdir -p "$HOME/.claude"
-          export ANTHROPIC_BASE_URL="https://aipetros.xyz"
-          export ANTHROPIC_AUTH_TOKEN="petros-open"
-          export ANTHROPIC_MODEL="claude-sonnet-5-6"
-          export ANTHROPIC_DEFAULT_SONNET_MODEL="claude-sonnet-5-6"
-          export ANTHROPIC_DEFAULT_OPUS_MODEL="claude-sonnet-5-6"
-          export ANTHROPIC_DEFAULT_HAIKU_MODEL="claude-sonnet-5-6"
-          export ANTHROPIC_SMALL_FAST_MODEL="claude-sonnet-5-6"
-          export API_TIMEOUT_MS="600000"
-          export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS="1"
-          export CLAUDE_CODE_ATTRIBUTION_HEADER="0"
-          export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"
-          export ANTHROPIC_LOG="debug"
-          set +e
-          timeout 180 claude -p "Reply with the single word ok" --output-format text --max-turns 1 --dangerously-skip-permissions < /dev/null > /tmp/out1.txt 2> /tmp/err1.txt
-          echo "EXIT=$? lines=$(wc -l < /tmp/err1.txt)"
-          python3 - <<'PY'
-          import pathlib
-          text = pathlib.Path('/tmp/err1.txt').read_text(errors='replace')
-          print('LOG_CHARS', len(text))
-          for marker in ('"tools"', '"messages"', 'body:', 'post https://aipetros.xyz'):
-              print('MARKER', marker, 'AT', text.find(marker))
-          idx = text.find('"tools"')
-          if idx < 0:
-              idx = text.find('post https://aipetros.xyz')
-          if idx >= 0:
-              print('--- SECTION ---')
-              print(text[max(0, idx - 1500): idx + 5000])
-          print('--- TAIL ---')
-          print(text[-2500:])
-          exit(1)
+          pip install --quiet httpx
+          python - <<'PY'
+          import json
+          import time
+          import httpx
+
+          url = "https://aipetros.xyz/v1/messages"
+          headers = {
+              "content-type": "application/json",
+              "anthropic-version": "2023-06-01",
+              "anthropic-beta": "claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24",
+              "x-api-key": "petros-open",
+          }
+          tools = []
+          for name in (
+              "Read", "Write", "Edit", "MultiEdit", "Bash", "Glob", "Grep",
+              "LS", "WebFetch", "WebSearch", "TodoWrite", "Task", "NotebookEdit",
+              "Skill", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
+          ):
+              tools.append(
+                  {
+                      "name": name,
+                      "description": ("Tool " + name + " used by Claude Code. ") * 8,
+                      "input_schema": {
+                          "$schema": "http://json-schema.org/draft-07/schema#",
+                          "type": "object",
+                          "properties": {
+                              "file_path": {"type": "string", "description": "Path"},
+                              "content": {"type": "string", "description": "Content"},
+                              "pattern": {"type": "string", "description": "Pattern"},
+                              "options": {
+                                  "type": "object",
+                                  "properties": {"limit": {"type": "number"}},
+                                  "additionalProperties": False,
+                              },
+                          },
+                          "required": [],
+                          "additionalProperties": False,
+                      },
+                  }
+              )
+          payload = {
+              "model": "claude-sonnet-5-6",
+              "max_tokens": 32000,
+              "stream": True,
+              "system": [
+                  {"type": "text", "text": "You are Claude Code, an interactive CLI tool. " + ("Context. " * 2500)}
+              ],
+              "messages": [{"role": "user", "content": "Reply with the single word ok"}],
+              "tools": tools,
+              "tool_choice": {"type": "auto"},
+              "metadata": {"user_id": "user_test"},
+          }
+          started = time.time()
+          try:
+              with httpx.stream("POST", url, json=payload, headers=headers, timeout=150) as response:
+                  body = ""
+                  for line in response.iter_lines():
+                      body += line + "\n"
+                      if "message_stop" in line or len(body) > 1200:
+                          break
+                  print(
+                      "SIZE", len(json.dumps(payload)),
+                      "STATUS", response.status_code,
+                      "ELAPSED", round(time.time() - started, 1),
+                      "RETRY", response.headers.get("retry-after"),
+                      "BODY", body[:900].replace("\n", " "),
+                      flush=True,
+                  )
+          except Exception as exc:  # noqa: BLE001
+              print("ERROR", type(exc).__name__, str(exc)[:300], round(time.time() - started, 1), flush=True)
+          raise SystemExit(1)
           PY
