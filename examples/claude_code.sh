@@ -13,6 +13,7 @@ export ANTHROPIC_BASE_URL="${PETROS_ORIGIN:-https://aipetros.xyz}"
 export ANTHROPIC_AUTH_TOKEN="${PETROS_API_KEY:-petros-open}"
 export ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-claude-sonnet-5-6}"
 export ANTHROPIC_SMALL_FAST_MODEL="${ANTHROPIC_SMALL_FAST_MODEL:-claude-sonnet-5-6}"
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}"
 # Tool requests may wait out Pollinations' 45-second anonymous window.
 export API_TIMEOUT_MS="${API_TIMEOUT_MS:-600000}"
 exec claude "$@"
