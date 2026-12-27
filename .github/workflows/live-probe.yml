@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Isolate the 502 by model and payload size
+      - name: Probe Pollinations directly with the large Claude Code payload
         run: |
           pip install --quiet httpx
           python - <<'PY'
@@ -20,37 +20,44 @@ jobs:
           import time
           import httpx
 
-          url = "https://aipetros.xyz/v1/messages"
-          headers = {
-              "content-type": "application/json",
-              "anthropic-version": "2023-06-01",
-              "x-api-key": "petros-open",
-          }
+          url = "https://text.pollinations.ai/openai"
           tools = [
               {
-                  "name": "Read",
-                  "description": "Read a file",
-                  "input_schema": {
-                      "type": "object",
-                      "properties": {"file_path": {"type": "string"}},
-                      "required": ["file_path"],
+                  "type": "function",
+                  "function": {
+                      "name": "Read",
+                      "description": "Read a file",
+                      "parameters": {
+                          "type": "object",
+                          "properties": {"file_path": {"type": "string"}},
+                          "required": ["file_path"],
+                      },
                   },
               }
           ]
-          big_system = [{"type": "text", "text": "You are Claude Code. " + ("Context. " * 2500)}]
-          cases = [
-              ("aihorde-large", {"model": "aihorde-auto", "max_tokens": 64, "stream": False, "system": big_system, "messages": [{"role": "user", "content": "Say ok"}], "tools": tools}),
-              ("aihorde-small", {"model": "aihorde-auto", "max_tokens": 64, "stream": False, "messages": [{"role": "user", "content": "Say ok"}], "tools": tools}),
-              ("pollinations-small-tools", {"model": "openai-fast", "max_tokens": 64, "stream": False, "messages": [{"role": "user", "content": "Reply ok"}], "tools": tools}),
-              ("pollinations-large-tools", {"model": "openai-fast", "max_tokens": 64, "stream": False, "system": big_system, "messages": [{"role": "user", "content": "Reply ok"}], "tools": tools}),
-          ]
-          for name, payload in cases:
+          for label, system_text in (
+              ("small", "You are Claude Code."),
+              ("large", "You are Claude Code. " + ("Context. " * 2500)),
+          ):
+              payload = {
+                  "model": "openai-fast",
+                  "messages": [
+                      {"role": "system", "content": system_text},
+                      {"role": "user", "content": "Reply with the single word ok"},
+                  ],
+                  "max_tokens": 64,
+                  "stream": False,
+                  "private": True,
+                  "referrer": "aipetros-xyz",
+                  "tools": tools,
+                  "tool_choice": "auto",
+              }
               started = time.time()
               try:
-                  r = httpx.post(url, json=payload, headers=headers, timeout=150)
-                  text = r.text[:400].replace("\n", " ")
-                  print(name, "SIZE", len(json.dumps(payload)), "STATUS", r.status_code, "CT", r.headers.get("content-type"), "ELAPSED", round(time.time() - started, 1), "RETRY", r.headers.get("retry-after"), "BODY", text, flush=True)
+                  r = httpx.post(url, json=payload, timeout=90, headers={"Accept": "application/json"})
+                  print(label, "SIZE", len(json.dumps(payload)), "STATUS", r.status_code, "ELAPSED", round(time.time() - started, 1), "RETRY", r.headers.get("retry-after"), "BODY", r.text[:500].replace("\n", " "), flush=True)
               except Exception as exc:  # noqa: BLE001
-                  print(name, "ERROR", type(exc).__name__, str(exc)[:300], flush=True)
+                  print(label, "ERROR", type(exc).__name__, str(exc)[:300], flush=True)
+              time.sleep(2)
           raise SystemExit(1)
           PY
