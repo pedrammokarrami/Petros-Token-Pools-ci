@@ -8,18 +8,21 @@ from conftest import ADMIN, AUTH
 
 
 def test_v1_index_and_docs_are_public(api: Any) -> None:
-    with api.open() as client:
+    with api.open(PETROS_PROVIDER_ORDER="kilo,pollinations,aihorde,freecode") as client:
         index = client.get("/v1")
         assert index.status_code == 200
         body = index.json()
         assert body["object"] == "petros.api"
         assert body["api_base"] == "/v1"
         assert body["endpoints"]["chat_completions"] == "POST /v1/chat/completions"
+        assert body["endpoints"]["messages"] == "POST /v1/messages"
         assert body["endpoints"]["models"] == "GET /v1/models"
         assert body["endpoints"]["docs"] == "/v1/docs"
-        assert body["routing_policy"]["primary_provider"] == "kilo"
-        assert body["routing_policy"]["auto_order"][0] == "kilo"
-        assert "greeting_fast_path" in body["routing_policy"]
+        policy = body["routing_policy"]
+        assert policy["primary_provider"] == "kilo"
+        assert policy["auto_order"] == ["kilo", "pollinations", "aihorde", "freecode"]
+        assert policy["fallbacks"] == ["pollinations", "aihorde", "freecode"]
+        assert "greeting_fast_path" in policy
 
         docs = client.get("/v1/docs")
         assert docs.status_code == 200
