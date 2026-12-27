@@ -41,6 +41,7 @@ AIFREE = "aifreeforever"
 AIHORDE = "aihorde"
 FREE_GATEWAY = "freegateway"
 FREE_CODE = "freecode"
+KILO = "kilo"
 PROVIDER_NAMES: Tuple[str, ...] = (
     DEEPSEEK,
     NVIDIA,
@@ -53,6 +54,7 @@ PROVIDER_NAMES: Tuple[str, ...] = (
     AIHORDE,
     FREE_GATEWAY,
     FREE_CODE,
+    KILO,
 )
 
 # Browser-like User-Agent strings for the keyless sites that expect a browser.
@@ -2311,6 +2313,52 @@ class AIHordeProvider(OpenAICompatibleProvider):
             yield event
 
 
+class KiloProvider(OpenAICompatibleProvider):
+    """Kilo Gateway public free models: OpenAI-compatible, no key required."""
+
+    name = KILO
+    title = "Kilo Gateway (free)"
+    endpoint = "/chat/completions"
+    keyless = True
+
+    @property
+    def key(self) -> str:
+        return (self.settings.kilo_api_key or "").strip() or (
+            os.environ.get("KILO_API_KEY") or ""
+        ).strip()
+
+    @property
+    def base(self) -> str:
+        return (self.settings.kilo_base or "https://ai-gateway.kilo.ai/api/v1").strip().rstrip("/")
+
+    @property
+    def configured(self) -> bool:
+        return bool(
+            self.settings.kilo_enabled
+            and self.base
+            and split_csv(self.settings.kilo_models)
+        )
+
+    @property
+    def default_timeout(self) -> float:
+        return float(self.settings.kilo_timeout)
+
+    def models(self) -> List[ModelSpec]:
+        if not (self.settings.kilo_enabled and self.base):
+            return []
+        return configured_model_specs(
+            KILO,
+            split_csv(self.settings.kilo_models),
+            note="keyless-free",
+            capabilities={"tools": True, "coding": True},
+        )
+
+    def routes(self) -> List[str]:
+        # The first free model is the fast routing model; the other public free
+        # models stay available as explicit model ids.
+        return [spec.model for spec in self.models()[:1]]
+
+
 def build_providers(settings: Settings, client: httpx.AsyncClient) -> Dict[str, OpenAICompatibleProvider]:
     """The provider registry. Add a new provider by implementing the base class here."""
     return {
@@ -2325,4 +2373,5 @@ def build_providers(settings: Settings, client: httpx.AsyncClient) -> Dict[str, 
         AIHORDE: AIHordeProvider(settings, client),
         FREE_GATEWAY: FreeGatewayProvider(settings, client),
         FREE_CODE: FreeCodeProvider(settings, client),
+        KILO: KiloProvider(settings, client),
     }

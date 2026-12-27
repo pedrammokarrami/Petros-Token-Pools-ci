@@ -167,6 +167,30 @@ def test_aifreeforever_question_payload_sse_tokens_and_json_answer(stub: Any, ap
         assert third.json()["error"]["code"] == "upstream_error"
 
 
+def test_kilo_gateway_free_models_work_without_a_key(stub: Any, api: Any) -> None:
+    with api.open(
+        **KEYLESS_ENV,
+        PETROS_PROVIDER_ORDER="kilo",
+        PETROS_KILO_ENABLED="true",
+        PETROS_KILO_MODELS="upstage/solar-mini-4-5-free,kilo-auto/free",
+        PETROS_ROUTER_ENABLED="false",
+    ) as client:
+        stub.queue("kilo", {"content": "kilo answer"})
+        response = _chat(client)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["provider"] == "kilo"
+        assert body["model"] == "upstage/solar-mini-4-5-free"
+        assert body["choices"][0]["message"]["content"] == "kilo answer"
+        sent = stub.requests[-1]
+        assert sent["path"] == "/kilo/chat/completions"
+        assert sent["authorization"] == ""
+        assert sent["body"]["model"] == "upstage/solar-mini-4-5-free"
+        ids = [item["id"] for item in client.get("/v1/models", headers=AUTH).json()["data"]]
+        assert "upstage/solar-mini-4-5-free" in ids
+        assert "kilo-auto/free" in ids
+
+
 def test_pollinations_gateway_uses_the_free_token(stub: Any, api: Any) -> None:
     with api.open(
         **KEYLESS_ENV,

@@ -28,6 +28,7 @@ OPENAI_PROVIDERS = (
     "pollinations_gateway",
     "freegateway",
     "freecode",
+    "kilo",
 )
 KNOWN_PROVIDERS = OPENAI_PROVIDERS + ("duckduckgo", "aifreeforever", "aihorde", "router")
 
@@ -396,6 +397,7 @@ class StubUpstream:
         self.router_base = self.url + "/router"
         self.freegateway_base = self.url + "/freegateway"
         self.freecode_base = self.url + "/freecode"
+        self.kilo_base = self.url + "/kilo"
 
     @property
     def requests(self) -> List[Dict[str, Any]]:

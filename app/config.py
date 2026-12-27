@@ -77,6 +77,15 @@ class Settings(BaseSettings):
     free_gateway_timeout: float = 90.0
 
     # -- keyless free sites (no provider key; enabled by default) ---------
+    # Kilo Gateway free models: OpenAI-compatible, public free models answer
+    # without an Authorization header, with tools and large context windows.
+    kilo_enabled: bool = True
+    kilo_base: str = "https://ai-gateway.kilo.ai/api/v1"
+    kilo_api_key: str = ""  # optional; free models work without a key
+    kilo_models: str = (
+        "upstage/solar-mini-4-5-free,recursive/flint-v1.1:free,kilo-auto/free"
+    )
+    kilo_timeout: float = 120.0
     # freecode.sh OpenAI-compatible API. Its endpoint returned 401 without an
     # account key in the last live probe; keep it first for coding, but rely on
     # the remaining keyless providers when it refuses the request.
@@ -154,7 +163,9 @@ class Settings(BaseSettings):
     # -- routing ---------------------------------------------------------
     # Auto routing stays on unauthenticated providers by default. Tokened or
     # account-backed providers require an explicit provider-order opt-in.
-    provider_order: str = "freecode,pollinations,aihorde"
+    # Auto routing prefers the keyless Kilo Gateway free models (no key, tools,
+    # large context) and keeps the other unauthenticated sites as fallback.
+    provider_order: str = "kilo,pollinations,aihorde,freecode"
     default_model: str = "petros-auto"
     default_max_tokens: int = 1024
     max_tokens_cap: int = 8192

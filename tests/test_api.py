@@ -531,9 +531,9 @@ def test_health_root_and_openai_not_found(stub: Any, api: Any) -> None:
         assert body["status"] == "ok"
         assert body["service"] == "petros-token-pools"
         assert body["redis"] == "unavailable"
-        # 11 providers in the registry; with the test environment only the two
+        # 12 providers in the registry; with the test environment only the two
         # keyed providers (deepseek, nvidia) are configured.
-        assert body["providers"] == {"configured": 2, "total": 11}
+        assert body["providers"] == {"configured": 2, "total": 12}
         assert body["models"]["registered"] == 13
         assert "nvidia" not in health.text.lower()
         assert "deepseek" not in health.text.lower()
