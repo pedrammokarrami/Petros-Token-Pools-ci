@@ -151,7 +151,7 @@ Anthropic's `x-api-key` header, and `anthropic-version` is accepted (ignored).
 
 - **Model mapping:** a model id the gateway knows is used as is (e.g.
   `petros-auto`, `deepseek-flash`); an unknown Claude name such as
-  `claude-sonnet-4-5-20250929` is routed to `petros-auto` and the response
+  `claude-sonnet-5-6` is routed to `petros-auto` and the response
   echoes the requested model name.
 - **Request fields:** `messages` (string or Anthropic content blocks: `text`,
   `image` base64/url, `tool_use`, `tool_result`), `system` (string or text
@@ -183,7 +183,7 @@ Claude Code setup (see `examples/claude_code.sh`):
 ```bash
 export ANTHROPIC_BASE_URL=https://aipetros.xyz
 export ANTHROPIC_AUTH_TOKEN=petros-open
-export ANTHROPIC_MODEL=claude-sonnet-4-5-20250929
+export ANTHROPIC_MODEL=claude-sonnet-5-6
 claude
 ```
 

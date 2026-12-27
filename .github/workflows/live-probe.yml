@@ -19,6 +19,34 @@ jobs:
           import time
           import httpx
 
+          url = "https://aipetros.xyz/v1/chat/completions"
+          headers = {"content-type": "application/json"}
+          started = time.time()
+          r = httpx.post(
+              url,
+              json={
+                  "model": "petros-auto",
+                  "messages": [{"role": "user", "content": "Reply with ok"}],
+                  "max_tokens": 16,
+              },
+              headers=headers,
+              timeout=120,
+          )
+          body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+          print(
+              "CALL A no-tools status",
+              r.status_code,
+              "elapsed",
+              round(time.time() - started, 1),
+              "provider",
+              (body.get("petros") or {}).get("provider"),
+              "failover",
+              (body.get("petros") or {}).get("failover_from"),
+              "error",
+              body.get("error"),
+              flush=True,
+          )
+
           url = "https://aipetros.xyz/v1/messages"
           headers = {
               "content-type": "application/json",
@@ -42,7 +70,6 @@ jobs:
                   }
               ],
           }
-          time.sleep(75)
           for index in range(2):
               started = time.time()
               try:

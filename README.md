@@ -151,7 +151,7 @@ Code can code through this API with no key:
 ```bash
 export ANTHROPIC_BASE_URL=https://aipetros.xyz     # origin, no /v1
 export ANTHROPIC_AUTH_TOKEN=petros-open            # any non-empty value (gateway is open)
-export ANTHROPIC_MODEL=claude-sonnet-4-5-20250929 # known to Claude Code; gateway maps it to petros-auto
+export ANTHROPIC_MODEL=claude-sonnet-5-6 # known to Claude Code; gateway maps it to petros-auto
 claude
 ```
 

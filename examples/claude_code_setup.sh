@@ -13,7 +13,7 @@
 set -euo pipefail
 
 PETROS_ORIGIN="${PETROS_ORIGIN:-https://aipetros.xyz}"
-PETROS_MODEL="${PETROS_MODEL:-claude-sonnet-4-5-20250929}"
+PETROS_MODEL="${PETROS_MODEL:-claude-sonnet-5-6}"
 PETROS_TOKEN="${PETROS_TOKEN:-petros-open}"
 
 # ---- who we set up (works as the user or with sudo) -----------------------

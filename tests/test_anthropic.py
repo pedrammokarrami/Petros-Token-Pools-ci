@@ -7,7 +7,7 @@ from typing import Any
 
 from conftest import API_KEY, AUTH
 
-CLAUDE_MODEL = "claude-sonnet-4-5-20250929"
+CLAUDE_MODEL = "claude-sonnet-5-6"
 TOOLS = [
     {
         "name": "Read",
