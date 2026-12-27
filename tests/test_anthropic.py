@@ -233,6 +233,85 @@ def test_tool_request_waits_out_the_pollinations_free_limit_window(
         assert [item["provider"] for item in stub.requests] == ["pollinations", "pollinations"]
 
 
+def test_system_role_message_from_claude_code_is_accepted(stub: Any, api: Any) -> None:
+    stub.queue("deepseek", {"content": "accepted"})
+    with api.open(PETROS_ROUTER_ENABLED="false") as client:
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "system", "content": "Environment: /workspace"},
+                ],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["content"][0]["text"] == "accepted"
+        sent = stub.requests[-1]
+        assert sent["body"]["messages"][0]["role"] == "system"
+        assert "Environment: /workspace" in sent["body"]["messages"][0]["content"]
+
+
+def test_pollinations_compacts_a_large_claude_code_request(stub: Any, api: Any) -> None:
+    tools = [
+        {
+            "name": f"Tool{i}",
+            "description": ("Long tool description used by Claude Code. " * 40),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string", "description": "a long description " * 20},
+                    "optional": {"type": "string", "description": "optional " * 20},
+                },
+                "required": ["file_path"],
+            },
+        }
+        for i in range(12)
+    ]
+    with api.open(
+        PETROS_PROVIDER_ORDER="pollinations",
+        PETROS_POLLINATIONS_ENABLED="true",
+        PETROS_POLLINATIONS_TOKEN="",
+        PETROS_POLLINATIONS_TIMEOUT="10",
+        PETROS_REQUEST_TIMEOUT="10",
+        PETROS_ROUTER_ENABLED="false",
+    ) as client:
+        stub.queue("pollinations", {"content": "compacted answer"})
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "system": [
+                    {
+                        "type": "text",
+                        "text": "SYSTEM_START " + ("instructions " * 1500) + " SYSTEM_END",
+                    }
+                ],
+                "messages": [{"role": "user", "content": "Reply ok"}],
+                "tools": tools,
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        sent = stub.requests[-1]["body"]
+        total = len(
+            json.dumps(sent.get("messages") or [], ensure_ascii=False, separators=(",", ":"))
+        ) + len(json.dumps(sent.get("tools") or [], ensure_ascii=False, separators=(",", ":")))
+        assert total <= 15500, total
+        names = [tool["function"]["name"] for tool in sent.get("tools") or []]
+        assert "Tool0" in names and "Tool11" in names
+        schema = sent["tools"][0]["function"]["parameters"]
+        assert schema["required"] == ["file_path"]
+        assert "file_path" in schema["properties"]
+        system_text = sent["messages"][0]["content"]
+        assert "SYSTEM_START" in system_text and "SYSTEM_END" in system_text
+        assert sent["messages"][-1]["content"] == "Reply ok"
+
+
 def test_messages_tools_round_trip(stub: Any, api: Any) -> None:
     tool_call = {
         "id": "call_1",

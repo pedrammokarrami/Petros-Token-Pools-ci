@@ -139,14 +139,25 @@ def parse_anthropic_request(settings: Settings, payload: Any) -> Dict[str, Any]:
     messages: List[Dict[str, Any]] = []
     total_chars = 0
     system_text = _text_blocks(payload.get("system")).strip()
+    system_parts: List[str] = [system_text] if system_text else []
     if system_text:
-        messages.append({"role": "system", "content": system_text})
         total_chars += len(system_text)
     has_user = False
     for index, item in enumerate(raw_messages):
         if not isinstance(item, dict):
             raise AnthropicRequestError(f"messages[{index}] must be an object.")
         role = str(item.get("role") or "").strip().lower()
+        if role in ("system", "developer"):
+            content = item.get("content")
+            extra_text = (
+                _text_blocks(content).strip()
+                if isinstance(content, list)
+                else str(content or "").strip()
+            )
+            total_chars += len(extra_text)
+            if extra_text:
+                system_parts.append(extra_text)
+            continue
         if role not in ("user", "assistant"):
             raise AnthropicRequestError(
                 f"messages[{index}].role must be 'user' or 'assistant'."
@@ -248,6 +259,9 @@ def parse_anthropic_request(settings: Settings, payload: Any) -> Dict[str, Any]:
             messages.append({"role": "user", "content": text})
     if not has_user:
         raise AnthropicRequestError("'messages' must contain at least one user message.")
+    system_content = "\n\n".join(part for part in system_parts if part).strip()
+    if system_content:
+        messages.insert(0, {"role": "system", "content": system_content})
     if total_chars > max(1, int(settings.max_input_chars)):
         raise AnthropicRequestError(
             "The conversation is larger than this server accepts.",

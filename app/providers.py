@@ -986,6 +986,206 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         )
 
 
+POLLINATIONS_FREE_TARGET_CHARS = 15500
+
+
+def clip_text(value: str, limit: int) -> str:
+    """Keep the head and tail of a long string within a character budget."""
+    text = str(value or "")
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if limit < 120:
+        return text[:limit]
+    marker = "\n...[truncated]...\n"
+    tail = min(900, max(40, int(limit * 0.2)))
+    head = max(1, limit - tail - len(marker))
+    if head + tail >= len(text):
+        return text[:limit]
+    return text[:head].rstrip() + marker + text[-tail:].lstrip()
+
+
+def compact_json_schema(schema: Any, *, depth: int = 0, required_only: bool = False) -> Dict[str, Any]:
+    """A small JSON schema: types, required properties, enums and items only."""
+    if not isinstance(schema, dict) or depth > 2:
+        return {}
+    out: Dict[str, Any] = {}
+    kind = schema.get("type")
+    if isinstance(kind, str):
+        out["type"] = kind
+    elif isinstance(kind, list):
+        kinds = [str(item) for item in kind if isinstance(item, str)]
+        if kinds:
+            out["type"] = kinds[:4]
+    enum = schema.get("enum")
+    if isinstance(enum, list) and enum:
+        out["enum"] = enum[:20]
+    for combo in ("anyOf", "oneOf"):
+        options = schema.get(combo)
+        if isinstance(options, list) and options:
+            out[combo] = [
+                compact_json_schema(option, depth=depth + 1, required_only=required_only)
+                for option in options[:4]
+            ]
+    required_raw = schema.get("required")
+    required = [str(item) for item in required_raw] if isinstance(required_raw, list) else []
+    properties = schema.get("properties")
+    if isinstance(properties, dict) and properties and depth < 2:
+        names = [str(name) for name in properties.keys()]
+        if required_only:
+            names = [name for name in names if name in required]
+        kept: Dict[str, Any] = {}
+        for name in names[:30]:
+            kept[name] = compact_json_schema(
+                properties.get(name), depth=depth + 1, required_only=required_only
+            )
+        if kept:
+            out["properties"] = kept
+    if required and depth < 2:
+        out["required"] = required[:30]
+    items = schema.get("items")
+    if isinstance(items, dict) and depth < 2:
+        out["items"] = compact_json_schema(items, depth=depth + 1, required_only=required_only)
+    return out
+
+
+def compact_tool_definitions(tools: Any, *, max_chars: int = 6000) -> List[Dict[str, Any]]:
+    """OpenAI tool definitions trimmed to fit Pollinations' free 16k prompt cap."""
+    raw_tools = tools if isinstance(tools, list) else []
+    if not raw_tools:
+        return []
+
+    def build(description_limit: int, required_only: bool) -> List[Dict[str, Any]]:
+        result: List[Dict[str, Any]] = []
+        for tool in raw_tools:
+            if not isinstance(tool, dict):
+                continue
+            function = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+            name = str(function.get("name") or "").strip()
+            if not name:
+                continue
+            description = " ".join(str(function.get("description") or "").split())
+            if description_limit <= 0:
+                description = ""
+            elif len(description) > description_limit:
+                description = description[: description_limit - 1].rstrip() + "…"
+            schema = function.get("parameters")
+            result.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": description,
+                        "parameters": compact_json_schema(
+                            schema if isinstance(schema, dict) else {},
+                            required_only=required_only,
+                        ),
+                    },
+                }
+            )
+        return result
+
+    compact: List[Dict[str, Any]] = []
+    for description_limit, required_only in ((70, False), (40, False), (0, False), (0, True)):
+        compact = build(description_limit, required_only)
+        size = len(json.dumps(compact, ensure_ascii=False, separators=(",", ":")))
+        if size <= max_chars:
+            return compact
+    return compact
+
+
+def compact_pollinations_messages(messages: Any, budget_chars: int) -> List[Dict[str, Any]]:
+    """Messages trimmed to a character budget, keeping the newest turn and system text."""
+    normalized: List[Dict[str, Any]] = []
+    for message in messages if isinstance(messages, list) else []:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "user")
+        item: Dict[str, Any] = {"role": role}
+        content = message_text(message.get("content"))
+        if content:
+            item["content"] = content
+        raw_calls = message.get("tool_calls")
+        if isinstance(raw_calls, list) and raw_calls:
+            calls: List[Dict[str, Any]] = []
+            for call in raw_calls[:20]:
+                if not isinstance(call, dict):
+                    continue
+                function = call.get("function") if isinstance(call.get("function"), dict) else {}
+                name = str(function.get("name") or "").strip()
+                if not name:
+                    continue
+                arguments = function.get("arguments")
+                args_text = (
+                    arguments
+                    if isinstance(arguments, str)
+                    else json.dumps(arguments or {}, ensure_ascii=False)
+                )
+                calls.append(
+                    {
+                        "id": str(call.get("id") or ""),
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": clip_text(args_text, 1500),
+                        },
+                    }
+                )
+            if calls:
+                item["tool_calls"] = calls
+        if message.get("tool_call_id"):
+            item["tool_call_id"] = str(message["tool_call_id"])
+        if message.get("name"):
+            item["name"] = str(message["name"])
+        if "content" not in item and role != "assistant":
+            item["content"] = ""
+        normalized.append(item)
+
+    system_texts: List[str] = []
+    conversation: List[Dict[str, Any]] = []
+    for item in normalized:
+        if item["role"] == "system":
+            if item.get("content"):
+                system_texts.append(str(item["content"]))
+        else:
+            conversation.append(item)
+    system_text = "\n\n".join(system_texts).strip()
+    for item in conversation:
+        content = str(item.get("content") or "")
+        if len(content) > 4000:
+            item["content"] = clip_text(content, 4000)
+
+    def serialized_size(value: Any) -> int:
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+    minimum_system = min(len(system_text), 2500)
+    while len(conversation) > 1 and serialized_size(conversation) > max(500, budget_chars - minimum_system):
+        conversation.pop(0)
+        while conversation and conversation[0].get("role") == "tool":
+            conversation.pop(0)
+    if not conversation:
+        conversation = [{"role": "user", "content": ""}]
+    remaining = max(0, budget_chars - serialized_size(conversation))
+    if serialized_size(conversation) > budget_chars - 200:
+        last = conversation[-1]
+        content = str(last.get("content") or "")
+        if content:
+            overflow = serialized_size(conversation) - max(200, budget_chars - 200)
+            last["content"] = clip_text(content, max(120, len(content) - overflow - 20))
+        while len(conversation) > 1 and serialized_size(conversation) > budget_chars:
+            conversation.pop(0)
+            while conversation and conversation[0].get("role") == "tool":
+                conversation.pop(0)
+        remaining = max(0, budget_chars - serialized_size(conversation))
+    system_clipped = clip_text(system_text, remaining - 40) if system_text and remaining > 40 else ""
+    result: List[Dict[str, Any]] = []
+    if system_clipped:
+        result.append({"role": "system", "content": system_clipped})
+    result.extend(conversation)
+    return result
+
+
 class PollinationsProvider(OpenAICompatibleProvider):
     """Pollinations classic text API: keyless (optional free token)."""
 
@@ -1037,6 +1237,63 @@ class PollinationsProvider(OpenAICompatibleProvider):
             [self.settings.pollinations_model or "openai-fast"],
             note="keyless",
         )
+
+    def build_payload(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        temperature: Optional[float],
+        max_tokens: int,
+        stream: bool,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = None,
+    ) -> Dict[str, Any]:
+        fitted_messages, fitted_tools = self._fit_pollinations_prompt(messages, tools)
+        return super().build_payload(
+            model=model,
+            messages=fitted_messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=stream,
+            tools=fitted_tools or None,
+            tool_choice=tool_choice if fitted_tools else None,
+        )
+
+    def _fit_pollinations_prompt(
+        self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]]
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """Fit under Pollinations' free 16,000-character prompt cap (messages + tools)."""
+        tool_list = tools or []
+        original_chars = len(
+            json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+        ) + len(json.dumps(tool_list, ensure_ascii=False, separators=(",", ":")))
+        if original_chars <= POLLINATIONS_FREE_TARGET_CHARS:
+            return messages, tool_list
+        compact_tools = compact_tool_definitions(tool_list, max_chars=6000)
+        tools_chars = len(
+            json.dumps(compact_tools, ensure_ascii=False, separators=(",", ":"))
+        )
+        budget = max(2500, POLLINATIONS_FREE_TARGET_CHARS - tools_chars - 200)
+        compact_messages = compact_pollinations_messages(messages, budget)
+        for _ in range(3):
+            messages_chars = len(
+                json.dumps(compact_messages, ensure_ascii=False, separators=(",", ":"))
+            )
+            total = messages_chars + tools_chars
+            if total <= POLLINATIONS_FREE_TARGET_CHARS:
+                break
+            budget = max(1200, budget - (total - POLLINATIONS_FREE_TARGET_CHARS + 200))
+            compact_messages = compact_pollinations_messages(messages, budget)
+        log.info(
+            "pollinations prompt compacted: %s -> %s chars (tools %s, messages %s)",
+            original_chars,
+            len(json.dumps(compact_messages, ensure_ascii=False, separators=(",", ":")))
+            + tools_chars,
+            len(compact_tools),
+            len(compact_messages),
+        )
+        return compact_messages, compact_tools
 
     async def complete(
         self,
