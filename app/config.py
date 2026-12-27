@@ -77,11 +77,9 @@ class Settings(BaseSettings):
     free_gateway_timeout: float = 90.0
 
     # -- keyless free sites (no provider key; enabled by default) ---------
-    # freecode.sh (free AI coding agent): its OpenAI-compatible API lives at
-    # https://freecode.sh/api/v1 (GET /models and POST /chat/completions; it
-    # answers 401 without the account key). Model ids observed in freecode's
-    # own web client: free (DeepSeek 4.1 Flash), muse-ember, gpt-astra, ergo,
-    # gemini-neon. Enabled only when a key is set; coding tasks prefer it.
+    # freecode.sh OpenAI-compatible API. Its endpoint returned 401 without an
+    # account key in the last live probe; keep it first for coding, but rely on
+    # the remaining keyless providers when it refuses the request.
     freecode_enabled: bool = True
     freecode_base: str = "https://freecode.sh/api/v1"
     freecode_api_key: str = ""
@@ -151,10 +149,9 @@ class Settings(BaseSettings):
     router_chain: str = ""
 
     # -- routing ---------------------------------------------------------
-    provider_order: str = (
-        "freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,"
-        "aifreeforever,deepseek,nvidia,gemini,openrouter"
-    )
+    # Auto routing stays on unauthenticated providers by default. Tokened or
+    # account-backed providers require an explicit provider-order opt-in.
+    provider_order: str = "freecode,pollinations,aihorde"
     default_model: str = "petros-auto"
     default_max_tokens: int = 1024
     max_tokens_cap: int = 8192

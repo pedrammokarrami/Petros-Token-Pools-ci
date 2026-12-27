@@ -226,7 +226,7 @@ data: [DONE]
 ```bash
 export ANTHROPIC_BASE_URL=https://aipetros.xyz
 export ANTHROPIC_AUTH_TOKEN=petros-open   # هر مقدار غیرخالی؛ درگاه باز است
-export ANTHROPIC_MODEL=petros-auto
+export ANTHROPIC_MODEL=claude-sonnet-4-5-20250929
 claude
 ```
 
@@ -234,30 +234,30 @@ claude
 
 ### ۵.۱ ترتیب ارائه‌دهنده‌ها
 
-ترتیب پیش‌فرض کد و سرور (قابل تغییر با `PETROS_PROVIDER_ORDER`) روترهای بدون‌لاگین را اول می‌گذارد:
+ترتیب پیش‌فرض کد و سرور (قابل تغییر با `PETROS_PROVIDER_ORDER`) عمداً فقط providerهای بدون credential حساب را می‌آورد:
 
 ```text
-freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter
+freecode,pollinations,aihorde
 ```
 
-- `freegateway` فقط اگر `PETROS_FREE_GATEWAY_BASE` تنظیم شده باشد فعال است.
-- `freecode` (سرویس freecode.sh روی `https://freecode.sh/api/v1`) بدون کلید و به‌صورت پیش‌فرض فعال است (کلید اختیاری); وظایف کدنویسی آن را ترجیح می‌دهند و اگر رد کند مدتی استراحت می‌کند و درخواست به بعدی می‌رود.
-- `pollinations_gateway` به `PETROS_POLLINATIONS_TOKEN` نیاز دارد.
-- ارائه‌دهنده‌ها/کلیدهای قدیمی حذف نشده‌اند و به‌عنوان fallback بعد از روترهای بدون‌لاگین می‌آیند.
+- `freecode` روی `https://freecode.sh/api/v1` برای کار کدنویسی اول امتحان می‌شود؛ آخرین probe بدون account key پاسخ 401 داده است، بنابراین در این حالت pool به بعدی می‌رود و بقیهٔ مدل‌های freecode را در همان درخواست رد می‌کند.
+- کاندیدها بین ارائه‌دهنده‌ها به‌صورت round-robin درهم می‌آیند: اولین مدل هر ارائه‌دهنده قبل از مدل دوم هر ارائه‌دهنده امتحان می‌شود، تا چند مدل یک ارائه‌دهنده سهم `PETROS_MAX_ATTEMPTS` را پر نکند و مانع failover به ارائه‌دهندهٔ بعدی نشود.
+- `pollinations_gateway` به `PETROS_POLLINATIONS_TOKEN` نیاز دارد و ممکن است موجودی حساب مصرف کند؛ در ترتیب خودکار پیش‌فرض نیست. توکن مشترک `PETROS_POLLINATIONS_TOKEN` و کلیدهای panel برای `pollinations` هم اگر تنظیم شوند توسط مسیر کلاسیک فرستاده می‌شوند؛ نصب aipetros این توکن و key ring را پاک می‌کند و خالی بودن credentialها را از `/admin/provider-keys` بررسی می‌کند.
+- providerهای token/account-backed فقط با تغییر صریح `PETROS_PROVIDER_ORDER` وارد auto-routing می‌شوند.
 - ترتیب واقعی و مدل‌های فعال را همیشه می‌توانید از `GET /v1/models` ببینید.
 
 ارائه‌دهنده‌های keyless فعال به‌طور پیش‌فرض:
 
 | ارائه‌دهنده | مدل پیش‌فرض | نکته |
 |---|---|---|
-| `pollinations` | `openai-fast` | بدون کلید؛ `PETROS_POLLINATIONS_TOKEN` اختیاری |
+| `pollinations` | `openai-fast` | بدون کلید؛ `PETROS_POLLINATIONS_TOKEN` اختیاری ولی مشترک با gateway است |
 | `duckduckgo` | `gpt-4o-mini` | بدون کلید؛ handshake `x-vqd-4` |
 | `aihorde` | `aihorde-auto` | بدون لاگین با کلید عمومی `0000000000`؛ async submit + polling؛ بافر شده |
 | `aifreeforever` | `gpt-6-3-astra` | بدون کلید ولی پیش‌فرض خاموش (`PETROS_AIFREE_ENABLED=false`) |
 
 ### ۵.۲ رفتار `petros-auto`
 
-- کاندیدها از ترتیب `PETROS_PROVIDER_ORDER` ساخته می‌شوند؛ ارائه‌دهنده‌ی نام‌پیکربندی‌شده، کلیدهای تمام‌شده (`keys_exhausted`)، سهمیه‌ی روزانه‌ی تمام‌شده (`daily_quota`) و مدل‌هایی که مدارشان باز است (`circuit_open`) رد می‌شوند.
+- کاندیدها از ترتیب `PETROS_PROVIDER_ORDER` ساخته می‌شوند و بین ارائه‌دهنده‌ها round-robin درهم می‌آیند؛ ارائه‌دهنده‌ی نام‌پیکربندی‌شده، کلیدهای تمام‌شده (`keys_exhausted`)، سهمیه‌ی روزانه‌ی تمام‌شده (`daily_quota`) و مدل‌هایی که مدارشان باز است (`circuit_open`) رد می‌شوند. بعد از خطای provider-level مثل `auth`/`balance`/`forbidden`، بقیه‌ی کاندیدهای همان ارائه‌دهنده در همان درخواست رد می‌شوند.
 - طول زنجیره‌ی تلاش با `PETROS_MAX_ATTEMPTS` (پیش‌فرض ۳) محدود می‌شود.
 - خطاهای سمت درخواست (`invalid_request`, `content_blocked`) تلاش را متوقف می‌کنند؛ خطاهای موقت/شبکه/تایم‌اوت به کاندید بعدی می‌روند.
 - خروجی همیشه `petros.provider`، `petros.model`، `petros.attempts` و `petros.failover_from` را نشان می‌دهد.
@@ -716,15 +716,15 @@ console.log(text);
 | `PETROS_MAX_TOKENS_CAP` | سقف `max_tokens` (۸۱۹۲) |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | سقف درخواست هر کلید در دقیقه؛ `0` = نامحدود |
 | `PETROS_IDEMPOTENCY_TTL_S` | مدت نگهداری پاسخ idempotent (۳۶۰۰ ثانیه) |
-| `PETROS_PROVIDER_ORDER` | ترتیب ارائه‌دهنده‌ها در `petros-auto` (پیش‌فرض: `freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`) |
+| `PETROS_PROVIDER_ORDER` | ترتیب ارائه‌دهنده‌ها در `petros-auto` (پیش‌فرض: `freecode,pollinations,aihorde`؛ providerهای token/account-backed باید صریحاً opt-in شوند) |
 | `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS` | روتر مدل اول برای `petros-auto` (GrexLabs بدون کلید)؛ اگر یک مدل روتر به هر دلیلی شکست بخورد، مدل روتر بعدی در زنجیره پرسیده می‌شود |
 | `PETROS_ROUTER_FALLBACK_MODELS` | مدل‌های روتر جایگزین روی همان `PETROS_ROUTER_BASE` (با کاما) |
 | `PETROS_ROUTER_CHAIN` | منابع روتر اضافه، جداشده با `;` به شکل `name=base|model` یا `name=base|model|KEY_ENV_VAR` |
-| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_MODELS` | سرویس freecode.sh (عامل کدنویسی رایگان) روی API سازگار با OpenAI در `https://freecode.sh/api/v1`؛ بدون کلید و پیش‌فرض فعال (کلید اختیاری)؛ وظایف کدنویسی آن را ترجیح می‌دهند |
+| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_MODELS` | freecode.sh روی API سازگار با OpenAI؛ آخرین probe بدون account key پاسخ 401 داده، پس نباید دسترسی keyless آن را قطعی فرض کرد؛ خطا به provider بعدی fail over می‌شود |
 | `PETROS_MAX_ATTEMPTS` | حداکثر کاندیدهای تلاش‌شده در `petros-auto` (پیش‌فرض ۳) |
 | `PETROS_PROVIDER_DAILY_REQUESTS` / `PETROS_PROVIDER_DAILY_TOKENS` | سهمیه‌ی روزانه‌ی هر ارائه‌دهنده با فرمت `name=count` |
 | `PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, `PETROS_GEMINI_API_KEY`, `PETROS_OPENROUTER_API_KEY` | کلید ارائه‌دهنده‌های کلیددار (سمت سرور) |
-| `PETROS_POLLINATIONS_ENABLED`, `PETROS_POLLINATIONS_TOKEN`, `PETROS_POLLINATIONS_MODEL` | Pollinations کلاسیک (بدون کلید) و توکن اختیاری |
+| `PETROS_POLLINATIONS_ENABLED`, `PETROS_POLLINATIONS_TOKEN`, `PETROS_POLLINATIONS_MODEL` | Pollinations کلاسیک (بدون کلید)؛ `PETROS_POLLINATIONS_TOKEN` توکن مشترک حساب است و اگر تنظیم شود مسیر کلاسیک هم آن را می‌فرستد |
 | `PETROS_POLLINATIONS_GATEWAY_BASE`, `PETROS_POLLINATIONS_GATEWAY_MODEL` | دروازه‌ی Pollinations با توکن |
 | `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_DUCKDUCKGO_MODEL` | DuckDuckGo AI Chat (بدون کلید) |
 | `PETROS_AIHORDE_ENABLED`, `PETROS_AIHORDE_BASE`, `PETROS_AIHORDE_API_KEY`, `PETROS_AIHORDE_MODEL`, `PETROS_AIHORDE_TIMEOUT`, `PETROS_AIHORDE_POLL_INTERVAL`, `PETROS_AIHORDE_MAX_CONTEXT` | AI Horde: روتر بدون لاگین با کلید عمومی `0000000000`؛ مدل پیش‌فرض `aihorde-auto`؛ async submit + polling |

@@ -672,8 +672,14 @@ class ProviderPool:
     async def _auto_chain(
         self, state: Dict[str, Any], now: float, skipped: List[Dict[str, str]]
     ) -> List[Dict[str, str]]:
-        """Candidates of ``petros-auto``: provider order, quota and circuits applied."""
-        candidates: List[Dict[str, str]] = []
+        """Candidates of ``petros-auto``: provider order, quota and circuits applied.
+
+        Providers are interleaved round-robin: every provider's first eligible
+        model appears before any provider's second model, so one provider with
+        many model ids cannot fill ``PETROS_MAX_ATTEMPTS`` and hide the next
+        provider from failover.
+        """
+        provider_routes: List[List[Dict[str, str]]] = []
         for provider_name in self.settings.provider_order_list:
             provider = self.providers[provider_name]
             if not provider.configured:
@@ -694,9 +700,10 @@ class ProviderPool:
                     }
                 )
                 continue
+            routes: List[Dict[str, str]] = []
             for model_id in provider.routes():
                 if self.health.eligible(state, provider_name, model_id, now):
-                    candidates.append({"provider": provider_name, "model": model_id})
+                    routes.append({"provider": provider_name, "model": model_id})
                 else:
                     entry = self.health.peek(state, provider_name, model_id)
                     skipped.append(
@@ -707,6 +714,15 @@ class ProviderPool:
                             "error_class": str(entry.get("error_class") or ""),
                         }
                     )
+            if routes:
+                provider_routes.append(routes)
+        candidates: List[Dict[str, str]] = []
+        round_index = 0
+        while any(round_index < len(routes) for routes in provider_routes):
+            for routes in provider_routes:
+                if round_index < len(routes):
+                    candidates.append(routes[round_index])
+            round_index += 1
         return candidates
 
     async def _plan_internal(
@@ -984,12 +1000,15 @@ class ProviderPool:
         if not candidates:
             raise self._no_candidates_error()
         attempts: List[Dict[str, Any]] = []
+        blocked: set = set()
         winner: Optional[CompletionResult] = None
         last_error = self._no_candidates_error()
         for cand in candidates:
             provider_name = cand["provider"]
             model_id = cand["model"]
             provider = self.providers[provider_name]
+            if provider_name in blocked:
+                continue
             if await self.quota.exhausted_reason(provider_name):
                 continue
             tried_keys: set = set()
@@ -1062,6 +1081,11 @@ class ProviderPool:
                 last_error = await self._key_limit_error(result, provider_name, provider)
             else:
                 last_error = self._error_from(result)
+            if (
+                result.error_class in PROVIDER_LEVEL_CLASSES
+                or result.error_class == "keys_exhausted"
+            ):
+                blocked.add(provider_name)
             if result.error_class in REQUEST_CLASSES:
                 break
         elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -1157,12 +1181,15 @@ class ProviderPool:
         if not candidates:
             raise self._no_candidates_error()
         attempts: List[Dict[str, Any]] = []
+        blocked: set = set()
         last_error = self._no_candidates_error()
         stop_all = False
         for cand in candidates:
             provider_name = cand["provider"]
             model_id = cand["model"]
             provider = self.providers[provider_name]
+            if provider_name in blocked:
+                continue
             if await self.quota.exhausted_reason(provider_name):
                 continue
             tried_keys: set = set()
@@ -1193,6 +1220,7 @@ class ProviderPool:
                         provider_name,
                         provider,
                     )
+                    blocked.add(provider_name)
                     break
                 emitted = False
                 usage = empty_usage()
@@ -1371,6 +1399,8 @@ class ProviderPool:
                         )
                     else:
                         last_error = self._error_from(failure_result)
+                    if exc.error_class in PROVIDER_LEVEL_CLASSES:
+                        blocked.add(provider_name)
                     if emitted:
                         elapsed_ms = int((time.perf_counter() - started) * 1000)
                         cost = compute_cost(self.settings, provider_name, usage)

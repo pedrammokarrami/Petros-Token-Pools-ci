@@ -183,7 +183,7 @@ Claude Code setup (see `examples/claude_code.sh`):
 ```bash
 export ANTHROPIC_BASE_URL=https://aipetros.xyz
 export ANTHROPIC_AUTH_TOKEN=petros-open
-export ANTHROPIC_MODEL=petros-auto
+export ANTHROPIC_MODEL=claude-sonnet-4-5-20250929
 claude
 ```
 

@@ -13,7 +13,7 @@
 set -euo pipefail
 
 PETROS_ORIGIN="${PETROS_ORIGIN:-https://aipetros.xyz}"
-PETROS_MODEL="${PETROS_MODEL:-petros-auto}"
+PETROS_MODEL="${PETROS_MODEL:-claude-sonnet-4-5-20250929}"
 PETROS_TOKEN="${PETROS_TOKEN:-petros-open}"
 
 # ---- who we set up (works as the user or with sudo) -----------------------
@@ -200,11 +200,30 @@ TEST_CODE="$(curl -sS -m 180 -o "$TEST_OUT" -w '%{http_code}' \
 echo "HTTP $TEST_CODE"
 head -c 600 "$TEST_OUT" || true
 echo
-if [ "$TEST_CODE" = "200" ] && grep -q '"type"[[:space:]]*:[[:space:]]*"message"' "$TEST_OUT"; then
-  echo "/v1/messages PASS: the gateway speaks the Anthropic Messages API"
-else
-  echo "WARNING: /v1/messages answered $TEST_CODE — the deployed gateway may not have been updated yet." >&2
-  echo "         Redeploy the Petros gateway (deploy/aipetros/install.sh) so /v1/messages is live." >&2
+if ! python3 - "$TEST_OUT" "$PETROS_MODEL" "$TEST_CODE" <<'PY'
+import json
+import pathlib
+import sys
+
+path, model, status = sys.argv[1:]
+data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+assert status == "200", f"HTTP {status}: {data}"
+assert data.get("type") == "message" and data.get("role") == "assistant", data
+assert data.get("model") == model, data.get("model")
+text = "".join(
+    str(block.get("text") or "")
+    for block in data.get("content") or []
+    if isinstance(block, dict) and block.get("type") == "text"
+)
+assert text.strip(), "empty Anthropic message"
+provider = (data.get("petros") or {}).get("provider")
+assert provider in {"freecode", "pollinations", "aihorde"}, f"unsafe or missing provider: {provider}"
+print(f"/v1/messages PASS: provider={provider}; non-empty Anthropic response")
+PY
+then
+  rm -f "$TEST_OUT"
+  echo "ERROR: Anthropic API smoke test failed or used a provider outside the no-account allowlist." >&2
+  exit 1
 fi
 rm -f "$TEST_OUT"
 

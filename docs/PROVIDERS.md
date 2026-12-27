@@ -3,15 +3,16 @@
 ## How providers are selected
 
 - `petros-auto` (default model) builds a candidate chain from
-  `PETROS_PROVIDER_ORDER` (default
-  `freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`):
-  each configured provider contributes its routing models in its own preference
-  order (NVIDIA: verified models with visible text first, then by measured
-  latency; Gemini: the configured model list in order). No-login/free routers
-  come first (best configured free router first), keyed providers follow as
-  fallbacks. Models whose circuit is
-  open are skipped, and so is any provider whose daily quota is used up.
-  The chain is capped at `PETROS_MAX_ATTEMPTS`.
+  `PETROS_PROVIDER_ORDER` (default `freecode,pollinations,aihorde`): each
+  configured provider contributes its routing models in its own preference
+  order, interleaved round-robin across providers so every provider's first
+  model is tried before any provider's second model. This default deliberately
+  avoids tokened/account-backed providers; add those explicitly to
+  `PETROS_PROVIDER_ORDER` only when their use is intended. FreeCode may return
+  401 without its account credential, in which case the pool continues to the
+  next keyless provider and skips the remaining FreeCode models for that
+  request. Models whose circuit is open are skipped, and so is any provider
+  whose daily quota is used up. The chain is capped at `PETROS_MAX_ATTEMPTS`.
 - A concrete model id from `GET /v1/models` is attempted first with its own
   provider, even if its circuit is open. If that attempt fails for any reason
   (balance, auth, rate limit, timeout, server error, empty answer) the request
@@ -116,6 +117,12 @@ environment key (`PETROS_*_API_KEY`) remains the fallback after the panel keys.
 - `GET /admin/provider-keys` shows each key's state, active id, last used time
   and error class; `/admin/health` shows `key_source` as `env`, `panel`,
   `env+panel` or `keyless`.
+- The shared `PETROS_POLLINATIONS_TOKEN` is sent by both the classic
+  `pollinations` route and `pollinations_gateway`; managed `pollinations` keys
+  also take precedence over the environment token. The aipetros.xyz deployment
+  is credential-free by policy: its installer empties the provider environment
+  keys, deletes the managed key-ring entry in its dedicated Redis, and verifies
+  through `/admin/provider-keys` that no provider has an env or panel key.
 
 ## Daily per-provider quotas
 
@@ -227,12 +234,12 @@ they report no token usage, so their `usage` is zero with
   {"error":"unauthorized"}` without the account key (checked from the site on
   2026-12-26); the default model ids (`free`, `muse-ember`, `gpt-astra`,
   `ergo`, `gemini-neon`) are the ids freecode's own web client names. No live
-  authenticated call is claimed here: the provider is keyless like the other
-  free sites (no key needed to enable it; `PETROS_FREECODE_API_KEY` is optional
-  and sent as a Bearer token when set). When freecode.sh refuses a keyless call
-  the pool's circuit breaker and the router's rest skip it for a while and the
-  request fails over, so the gateway keeps answering with no key at all. Coding
-  tasks prefer it as router model and route target.
+  authenticated call is claimed here: the provider is enabled without a key
+  (`PETROS_FREECODE_API_KEY` is optional and sent as a Bearer token when set).
+  When freecode.sh refuses a keyless call the pool's circuit breaker and the
+  router's rest skip it for a while and the request fails over to the other
+  configured keyless providers; a keyless FreeCode answer is not assumed.
+  Coding tasks prefer it as router model and route target.
 
 ## No-login services from fmhy.net/ai
 

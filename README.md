@@ -151,7 +151,7 @@ Code can code through this API with no key:
 ```bash
 export ANTHROPIC_BASE_URL=https://aipetros.xyz     # origin, no /v1
 export ANTHROPIC_AUTH_TOKEN=petros-open            # any non-empty value (gateway is open)
-export ANTHROPIC_MODEL=petros-auto                 # optional: Claude ids map to petros-auto
+export ANTHROPIC_MODEL=claude-sonnet-4-5-20250929 # known to Claude Code; gateway maps it to petros-auto
 claude
 ```
 
@@ -232,13 +232,13 @@ All settings are environment variables (`PETROS_*`); see
 | `PETROS_KEY_COOLDOWN_SECONDS` | How long a key that hit its limit rests when the upstream sent no `Retry-After` (default 3600); the next key is used meanwhile |
 | `PETROS_PUBLISH_PORT` | Host port Compose publishes on `127.0.0.1` (default 8080; use 8097 on the Aigameria server where 8080 is the coach) |
 | `PETROS_POLLINATIONS_ENABLED`, `PETROS_DUCKDUCKGO_ENABLED`, `PETROS_AIHORDE_ENABLED`, `PETROS_AIFREE_ENABLED` | Keyless free sites and routers (no provider key). Pollinations, DuckDuckGo and AI Horde are on by default; AIFreeForever is off by default |
-| `PETROS_POLLINATIONS_TOKEN` | Optional free token: unlocks the Pollinations gateway (`pollinations_gateway`) |
+| `PETROS_POLLINATIONS_TOKEN` | Shared Pollinations account token. It enables the full-catalog gateway (`pollinations_gateway`), which may require account balance and is excluded from default auto-routing. When set, the classic `pollinations` route also sends it as a Bearer token; keys added in `/ai-admin` are used by either route before the environment key. The aipetros deployment clears this token and the managed key ring so the default chain uses no provider credentials |
 | `PETROS_FREE_GATEWAY_BASE`, `PETROS_FREE_GATEWAY_API_KEY` | Optional free OpenAI-compatible gateway (for example a local router on `http://127.0.0.1:18900/v1`) |
-| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_MODELS` | freecode.sh (free AI coding agent) through its OpenAI-compatible API (`https://freecode.sh/api/v1`); keyless and enabled by default, the key is optional. Coding tasks prefer it as router model and route target; a refusal rests the source and the request fails over |
+| `PETROS_FREECODE_ENABLED`, `PETROS_FREECODE_API_KEY`, `PETROS_FREECODE_BASE`, `PETROS_FREECODE_MODELS` | freecode.sh through its OpenAI-compatible API (`https://freecode.sh/api/v1`); enabled by default, but the last live probe returned 401 without an account key. Coding requests try it first and fail over; it is not assumed to be usable keylessly |
 | `PETROS_PROVIDER_DAILY_REQUESTS`, `PETROS_PROVIDER_DAILY_TOKENS` | Per-provider daily limits for the UTC day, `name=count` pairs (for example `pollinations=50,duckduckgo=200`). Exhausted providers are skipped and the next one answers |
 | `PETROS_REDIS_URL` | Persistent state; Compose provides a Redis service |
 | `PETROS_ROUTER_ENABLED`, `PETROS_ROUTER_BASE`, `PETROS_ROUTER_MODEL`, `PETROS_ROUTER_API_KEY`, `PETROS_ROUTER_TIMEOUT`, `PETROS_ROUTER_MAX_TOKENS`, `PETROS_ROUTER_FALLBACK_MODELS`, `PETROS_ROUTER_CHAIN` | First-model router for `petros-auto`: a keyless GrexLabs model (`https://www.grexlabs.in/api/v1`, default `deepseek/deepseek-v4:free`) is prompted to pick the best eligible Petros model per task before routing. The router is a chain — if a router model fails for any reason the next one is asked (same-base fallback models, freecode.sh first for coding when configured, configured gateways, explicit `PETROS_ROUTER_CHAIN` sources); only when every router model fails does the provider order take over |
-| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `freegateway,freecode,pollinations_gateway,pollinations,duckduckgo,aihorde,aifreeforever,deepseek,nvidia,gemini,openrouter`: no-login routers first, keyed providers as fallbacks) |
+| `PETROS_PROVIDER_ORDER` | Auto-routing provider order (default `freecode,pollinations,aihorde`, which avoids tokened/account-backed providers; add those explicitly to opt in). Models are interleaved round-robin across providers, so every provider's first model is tried before any provider's second model |
 | `PETROS_RATE_LIMIT_PER_MINUTE` | Per-API-key rate limit (0 = unlimited) |
 | `PETROS_*_USD_PER_1M` | Optional real token rates for the recorded cost (defaults 0.0 = free tier) |
 

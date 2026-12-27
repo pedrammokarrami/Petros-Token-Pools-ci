@@ -73,6 +73,71 @@ def test_messages_text_completion_maps_a_claude_model_to_the_pool(stub: Any, api
         assert sent["body"]["messages"][1] == {"role": "user", "content": "Say hi"}
 
 
+def test_auto_route_fails_over_keylessly_without_pollinations_gateway(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_PROVIDER_ORDER="freecode,pollinations,aihorde",
+        PETROS_FREECODE_ENABLED="true",
+        PETROS_FREECODE_API_KEY="",
+        PETROS_POLLINATIONS_ENABLED="true",
+        PETROS_POLLINATIONS_TOKEN="",
+        PETROS_AIHORDE_ENABLED="true",
+        PETROS_ROUTER_ENABLED="false",
+    ) as client:
+        stub.queue("freecode", {"mode": "error", "status": 401, "message": "unauthorized"})
+        stub.queue("pollinations", {"content": "safe fallback answer"})
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "Write a small Python function."}],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["content"][0]["text"] == "safe fallback answer"
+        assert body["model"] == CLAUDE_MODEL
+        assert body["petros"]["provider"] == "pollinations"
+        assert body["petros"]["failover_from"] == ["freecode:free"]
+        assert [item["provider"] for item in stub.requests] == ["freecode", "pollinations"]
+        assert all(item["authorization"] == "" for item in stub.requests)
+
+
+def test_pollinations_token_does_not_select_the_gateway_in_the_default_chain(
+    stub: Any, api: Any
+) -> None:
+    with api.open(
+        PETROS_PROVIDER_ORDER="freecode,pollinations,aihorde",
+        PETROS_FREECODE_ENABLED="true",
+        PETROS_FREECODE_API_KEY="",
+        PETROS_POLLINATIONS_ENABLED="true",
+        PETROS_POLLINATIONS_TOKEN="pollinations-account-token",
+        PETROS_ROUTER_ENABLED="false",
+    ) as client:
+        stub.queue("freecode", {"mode": "error", "status": 401, "message": "unauthorized"})
+        stub.queue("pollinations", {"content": "classic route answer"})
+        response = _post(
+            client,
+            {
+                "model": CLAUDE_MODEL,
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "Write a small Python function."}],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["petros"]["provider"] == "pollinations"
+        assert body["petros"]["failover_from"] == ["freecode:free"]
+        assert [item["provider"] for item in stub.requests] == ["freecode", "pollinations"]
+        # The shared token is sent to the classic route when one is configured;
+        # the deployment clears it to keep the default chain credential-free.
+        assert stub.requests[-1]["authorization"] == "Bearer pollinations-account-token"
+
+
 def test_messages_tools_round_trip(stub: Any, api: Any) -> None:
     tool_call = {
         "id": "call_1",

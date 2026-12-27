@@ -5,11 +5,11 @@
 #   PETROS_ORIGIN=http://127.0.0.1:8080 ./examples/claude_code.sh
 #
 # The gateway is open by default: no API key is needed and any non-empty
-# ANTHROPIC_AUTH_TOKEN is accepted. Claude model names the gateway does not
-# know are routed to petros-auto, so the models below are optional.
+# ANTHROPIC_AUTH_TOKEN is accepted. Use a Claude Code model id the CLI knows;
+# the gateway maps this unregistered Anthropic id to petros-auto.
 set -euo pipefail
 export ANTHROPIC_BASE_URL="${PETROS_ORIGIN:-https://aipetros.xyz}"
 export ANTHROPIC_AUTH_TOKEN="${PETROS_API_KEY:-petros-open}"
-export ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-petros-auto}"
-export ANTHROPIC_SMALL_FAST_MODEL="${ANTHROPIC_SMALL_FAST_MODEL:-petros-auto}"
+export ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}"
+export ANTHROPIC_SMALL_FAST_MODEL="${ANTHROPIC_SMALL_FAST_MODEL:-claude-sonnet-4-5-20250929}"
 exec claude "$@"
