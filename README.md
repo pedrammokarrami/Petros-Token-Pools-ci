@@ -16,7 +16,8 @@ Content-Type: application/json
 
 Not a token-issuance or token-management system: there is no credential
 issuing flow, no per-request token pool product, and no vault UI. A consumer
-needs only this API.
+needs only this API. For browser/frontend integration (CORS, JavaScript fetch,
+SSE streaming and SDK setup) see [`FRONTEND.md`](./FRONTEND.md).
 
 ## Features
 
