@@ -62,6 +62,15 @@ from .anthropic_api import (
     sse_event as anthropic_sse_event,
 )
 from .config import Settings, get_settings
+from .guard import (
+    ASSISTANT_NAME,
+    apply_guard,
+    guard_decision,
+    safe_models,
+    safe_meta,
+    sanitize_completion_body,
+    sanitize_stream,
+)
 from .keys import KEY_PREFIX, KeyManager
 from .keyring import KEY_PROVIDERS
 from .pool import PoolError, ProviderPool, utc_day
@@ -588,28 +597,45 @@ def create_app() -> FastAPI:
             await client.aclose()
             log.info("%s shut down cleanly", settings.service_name)
 
+    public_description = (
+        "Aipetros AI API: an OpenAI-compatible and Anthropic-compatible AI "
+        "assistant service."
+    )
+    detailed_description = (
+        "Open, keyless AI gateway with OpenAI-compatible and Anthropic-compatible endpoints:\n\n"
+        "* `POST /v1/chat/completions` — streaming and non-streaming chat completions\n"
+        "* `POST /v1/messages` — Anthropic Messages API for Claude Code (streaming, tools, system messages)\n"
+        "* `POST /v1/messages/count_tokens` — approximate Anthropic input token estimate\n"
+        "* `GET /v1/models` — configured models\n\n"
+        "**Routing policy (`petros-auto`, current):** the keyless **Kilo Gateway free models** are tried first "
+        "(`upstage/solar-mini-4-5-free`, `recursive/flint-v1.1:free`, `kilo-auto/free` — no API key, tool calling, "
+        "large context, ~1s responses). Fallbacks in order: Pollinations classic (`openai-fast`), AI Horde, "
+        "then freecode.sh. No tokened or balance-backed provider is in the default chain.\n\n"
+        "**Limits and adaptation:** Kilo accepts full Claude Code prompts as-is. Only the Pollinations fallback "
+        "compacts tools and messages under its free 16,000-character cap and waits out its 45-second anonymous "
+        "window inside the request. Plain greetings (`hello`, `hi`, `سلام`, ...) are answered instantly by a "
+        "local fast path without spending a provider request. Provider keys and credentials stay on the server."
+    )
     app = FastAPI(
-        title="Petros Token Pools",
+        title="Aipetros AI API" if boot_settings.hide_internal_details else "Petros Token Pools",
         version=__version__,
         description=(
-            "Open, keyless AI gateway with OpenAI-compatible and Anthropic-compatible endpoints:\n\n"
-            "* `POST /v1/chat/completions` — streaming and non-streaming chat completions\n"
-            "* `POST /v1/messages` — Anthropic Messages API for Claude Code (streaming, tools, system messages)\n"
-            "* `POST /v1/messages/count_tokens` — approximate Anthropic input token estimate\n"
-            "* `GET /v1/models` — configured models\n\n"
-            "**Routing policy (`petros-auto`, current):** the keyless **Kilo Gateway free models** are tried first "
-            "(`upstage/solar-mini-4-5-free`, `recursive/flint-v1.1:free`, `kilo-auto/free` — no API key, tool calling, "
-            "large context, ~1s responses). Fallbacks in order: Pollinations classic (`openai-fast`), AI Horde, "
-            "then freecode.sh. No tokened or balance-backed provider is in the default chain.\n\n"
-            "**Limits and adaptation:** Kilo accepts full Claude Code prompts as-is. Only the Pollinations fallback "
-            "compacts tools and messages under its free 16,000-character cap and waits out its 45-second anonymous "
-            "window inside the request. Plain greetings (`hello`, `hi`, `سلام`, ...) are answered instantly by a "
-            "local fast path without spending a provider request. Provider keys and credentials stay on the server."
+            public_description
+            if boot_settings.hide_internal_details
+            else detailed_description
         ),
         lifespan=lifespan,
-        docs_url="/docs" if boot_settings.docs_enabled else None,
+        docs_url=(
+            "/docs"
+            if boot_settings.docs_enabled and not boot_settings.hide_internal_details
+            else None
+        ),
         redoc_url=None,
-        openapi_url="/openapi.json" if boot_settings.docs_enabled else None,
+        openapi_url=(
+            "/openapi.json"
+            if boot_settings.docs_enabled and not boot_settings.hide_internal_details
+            else None
+        ),
     )
 
     cors_origins = [item.strip() for item in (boot_settings.cors_origins or "*").split(",") if item.strip()] or ["*"]
@@ -628,6 +654,237 @@ def create_app() -> FastAPI:
         ],
         max_age=600,
     )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
+        )
+        if request.url.path.startswith(("/v1", "/admin", "/ai-admin")):
+            if "cache-control" not in response.headers:
+                response.headers["Cache-Control"] = "no-store"
+        if boot_settings.hide_internal_details:
+            response.headers["Server"] = ASSISTANT_NAME
+        return response
+
+    def _local_openai_body(
+        *,
+        request_id: str,
+        requested_model: str,
+        content: str,
+        stream: bool,
+        settings: Settings,
+        local_model: str = "local",
+    ) -> Dict[str, Any]:
+        prompt_tokens = 8
+        completion_tokens = max(1, len(content) // 4)
+        meta = safe_meta(
+            {
+                "request_id": request_id,
+                "requested_model": requested_model,
+                "provider": "local",
+                "model": local_model,
+                "failover_from": [],
+                "attempts": 0,
+                "cost_usd": 0.0,
+                "elapsed_ms": 0,
+                "stream": bool(stream),
+            },
+            requested_model,
+            settings,
+        )
+        return {
+            "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": requested_model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                    "logprobs": None,
+                }
+            ],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "completion_tokens_details": {"reasoning_tokens": 0},
+            },
+            "petros": meta,
+        }
+
+    def _local_openai_response(
+        *,
+        request_id: str,
+        requested_model: str,
+        content: str,
+        stream: bool,
+        settings: Settings,
+        local_model: str = "local",
+    ):
+        body = _local_openai_body(
+            request_id=request_id,
+            requested_model=requested_model,
+            content=content,
+            stream=stream,
+            settings=settings,
+            local_model=local_model,
+        )
+        if not stream:
+            return JSONResponse(
+                status_code=200, content=body, headers={"x-request-id": request_id}
+            )
+        meta = body["petros"]
+        completion_id = body["id"]
+        created = body["created"]
+        first = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": requested_model,
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"role": "assistant", "content": ""},
+                    "finish_reason": None,
+                }
+            ],
+            "petros": meta,
+        }
+        content_chunk = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": requested_model,
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"content": content},
+                    "finish_reason": None,
+                }
+            ],
+        }
+        finish = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": requested_model,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": body["usage"],
+        }
+
+        async def events() -> AsyncIterator[str]:
+            yield _sse(first)
+            yield _sse(content_chunk)
+            yield _sse(finish)
+            yield "data: [DONE]\n\n"
+
+        headers = {
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+            "x-request-id": request_id,
+        }
+        return StreamingResponse(events(), media_type="text/event-stream", headers=headers)
+
+    def _anthropic_local_response(
+        *,
+        requested_model: str,
+        content: str,
+        request_id: str,
+        stream: bool,
+        settings: Settings,
+        local_model: str = "local",
+    ):
+        message_id = "msg_" + uuid.uuid4().hex
+        usage = {
+            "input_tokens": 8,
+            "output_tokens": max(1, len(content) // 4),
+        }
+        petros = safe_meta(
+            {
+                "request_id": request_id,
+                "requested_model": requested_model,
+                "provider": "local",
+                "model": local_model,
+                "failover_from": [],
+                "attempts": 0,
+                "cost_usd": 0.0,
+                "elapsed_ms": 0,
+                "stream": bool(stream),
+            },
+            requested_model,
+            settings,
+        )
+        if stream:
+            events = [
+                anthropic_sse_event(
+                    "message_start",
+                    {
+                        "message": {
+                            "id": message_id,
+                            "type": "message",
+                            "role": "assistant",
+                            "model": requested_model,
+                            "content": [],
+                            "stop_reason": None,
+                            "stop_sequence": None,
+                            "usage": {"input_tokens": usage["input_tokens"], "output_tokens": 0},
+                        },
+                        "petros": petros,
+                    },
+                ),
+                anthropic_sse_event(
+                    "content_block_start",
+                    {"index": 0, "content_block": {"type": "text", "text": ""}},
+                ),
+                anthropic_sse_event(
+                    "content_block_delta",
+                    {"index": 0, "delta": {"type": "text_delta", "text": content}},
+                ),
+                anthropic_sse_event("content_block_stop", {"index": 0}),
+                anthropic_sse_event(
+                    "message_delta",
+                    {
+                        "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                        "usage": {"output_tokens": usage["output_tokens"]},
+                    },
+                ),
+                anthropic_sse_event("message_stop", {"type": "message_stop"}),
+            ]
+            return StreamingResponse(
+                iter(events),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                    "x-request-id": request_id,
+                    "request-id": request_id,
+                },
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "id": message_id,
+                "type": "message",
+                "role": "assistant",
+                "model": requested_model,
+                "content": [{"type": "text", "text": content}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": usage,
+                "petros": petros,
+            },
+            headers={"x-request-id": request_id, "request-id": request_id},
+        )
 
     def _is_anthropic_path(request: Request) -> bool:
         path = request.url.path or ""
@@ -708,6 +965,10 @@ def create_app() -> FastAPI:
                 "<body style='font-family:system-ui;background:#080c16;color:#e6edf7;padding:40px'>"
                 "<h1>Petros Token Pools</h1><p>The connection page file is missing.</p></body>"
             )
+        if boot_settings.hide_internal_details:
+            html = html.replace("Petros Token Pools", "Aipetros AI").replace(
+                "Your local Petros server", "Your local Aipetros server"
+            )
         return HTMLResponse(
             content=html, headers={"Cache-Control": "no-store", "Vary": "Accept"}
         )
@@ -719,7 +980,7 @@ def create_app() -> FastAPI:
         settings = _settings_of(request)
         return JSONResponse(
             content={
-                "service": settings.service_name,
+                "service": ASSISTANT_NAME if settings.hide_internal_details else settings.service_name,
                 "version": __version__,
                 "api_base": "/v1",
                 "docs": "/v1/docs" if settings.docs_enabled else None,
@@ -762,9 +1023,10 @@ def create_app() -> FastAPI:
     @app.get("/v1")
     async def v1_index(request: Request) -> Dict[str, Any]:
         settings = _settings_of(request)
-        return {
-            "object": "petros.api",
-            "service": settings.service_name,
+        index: Dict[str, Any] = {
+            "object": "aipetros.api" if settings.hide_internal_details else "petros.api",
+            "service": ASSISTANT_NAME if settings.hide_internal_details else settings.service_name,
+            "assistant": ASSISTANT_NAME,
             "version": __version__,
             "api_base": "/v1",
             "auth": "optional: none (anonymous) or Authorization: Bearer <api key>",
@@ -776,7 +1038,9 @@ def create_app() -> FastAPI:
                 "docs": "/v1/docs" if settings.docs_enabled else None,
                 "openapi": "/v1/openapi.json" if settings.docs_enabled else None,
             },
-            "routing_policy": {
+        }
+        if not settings.hide_internal_details:
+            index["routing_policy"] = {
                 "auto_model": settings.default_model,
                 "auto_order": settings.provider_order_list,
                 "primary_provider": "kilo",
@@ -786,14 +1050,44 @@ def create_app() -> FastAPI:
                     "compacts large prompts under the free 16k cap and waits out its 45s window"
                 ),
                 "greeting_fast_path": "local, no provider request",
-            },
-        }
+            }
+        return index
 
     if boot_settings.docs_enabled:
 
         @app.get("/v1/openapi.json", include_in_schema=False)
         async def v1_openapi() -> Dict[str, Any]:
             schema = app.openapi()
+            if boot_settings.hide_internal_details:
+                paths: Dict[str, Any] = {}
+                for path, ops in (schema.get("paths") or {}).items():
+                    if path != "/v1" and not (
+                        path.startswith("/v1/")
+                        and path not in ("/v1/openapi.json", "/v1/docs")
+                    ):
+                        continue
+                    clean_ops: Dict[str, Any] = {}
+                    for method, operation in (ops or {}).items():
+                        if not isinstance(operation, dict):
+                            continue
+                        clean_ops[method] = {
+                            key: value
+                            for key, value in operation.items()
+                            if key not in ("description", "summary", "examples", "example", "externalDocs")
+                        }
+                    paths[path] = clean_ops
+                public: Dict[str, Any] = {
+                    "openapi": schema.get("openapi") or "3.1.0",
+                    "info": {
+                        "title": "Aipetros AI API",
+                        "version": __version__,
+                        "description": public_description,
+                    },
+                    "paths": paths,
+                }
+                if isinstance(schema.get("components"), dict):
+                    public["components"] = schema["components"]
+                return public
             public = dict(schema)
             public["paths"] = {
                 path: ops
@@ -806,7 +1100,11 @@ def create_app() -> FastAPI:
         async def v1_docs() -> HTMLResponse:
             return get_swagger_ui_html(
                 openapi_url="/v1/openapi.json",
-                title="Petros Token Pools — API",
+                title=(
+                    "Aipetros AI API — Docs"
+                    if boot_settings.hide_internal_details
+                    else "Petros Token Pools — API"
+                ),
             )
 
     @app.get("/health")
@@ -818,6 +1116,13 @@ def create_app() -> FastAPI:
         redis_ok = await store.ping()
         configured = sum(1 for provider in pool.providers.values() if provider.configured)
         registered = sum(len(provider.models()) for provider in pool.providers.values())
+        if settings.hide_internal_details:
+            return {
+                "status": "ok",
+                "service": ASSISTANT_NAME,
+                "version": __version__,
+                "uptime_s": int(time.time() - SERVICE_STARTED_AT),
+            }
         return {
             "status": "ok",
             "service": settings.service_name,
@@ -833,9 +1138,10 @@ def create_app() -> FastAPI:
         request: Request, auth: AuthContext = Depends(require_api_key)
     ) -> Dict[str, Any]:
         """List the configured models (keyless Kilo Gateway free models first)."""
+        settings = _settings_of(request)
         pool: ProviderPool = request.app.state.pool
         await pool.keyring.refresh()
-        return {"object": "list", "data": pool.model_catalog()}
+        return {"object": "list", "data": safe_models(pool.model_catalog(), settings)}
 
     @app.post("/v1/chat/completions")
     async def chat_completions(
@@ -864,9 +1170,42 @@ def create_app() -> FastAPI:
                 error_type="invalid_request_error",
             ) from None
         parsed = parse_chat_request(settings, payload)
+        if (
+            settings.hide_internal_details
+            and parsed["model"] != settings.default_model
+        ):
+            raise ApiError(
+                404,
+                "model_not_found",
+                f"The model '{parsed['model']}' does not exist.",
+                error_type="invalid_request_error",
+                param="model",
+            )
         await _check_rate_limit(request, auth.key_id)
-        idempotency_key = _idempotency_key(request)
+        decision = guard_decision(parsed["messages"], settings)
+        if decision:
+            return _local_openai_response(
+                request_id=request_id,
+                requested_model=parsed["model"],
+                content=decision["content"],
+                stream=parsed["stream"],
+                settings=settings,
+                local_model="guard",
+            )
+        if settings.guard_enabled:
+            greeting = greeting_reply(parsed["messages"])
+            if greeting:
+                return _local_openai_response(
+                    request_id=request_id,
+                    requested_model=parsed["model"],
+                    content=greeting,
+                    stream=parsed["stream"],
+                    settings=settings,
+                    local_model="greeting",
+                )
         fingerprint = _fingerprint(parsed)
+        guarded_messages = apply_guard(parsed["messages"], settings)
+        idempotency_key = _idempotency_key(request)
         idem_storage_key: Optional[str] = None
         if idempotency_key and not parsed["stream"]:
             idem_storage_key = store.key(
@@ -892,15 +1231,19 @@ def create_app() -> FastAPI:
                     headers={"Idempotency-Replayed": "true", "x-request-id": request_id},
                 )
         if parsed["stream"]:
-            generator = pool.stream_chat(
-                requested_model=parsed["model"],
-                messages=parsed["messages"],
-                temperature=parsed["temperature"],
-                max_tokens=parsed["max_tokens"],
-                request_id=request_id,
-                api_key_id=auth.key_id,
-                tools=parsed.get("tools"),
-                tool_choice=parsed.get("tool_choice"),
+            generator = sanitize_stream(
+                pool.stream_chat(
+                    requested_model=parsed["model"],
+                    messages=guarded_messages,
+                    temperature=parsed["temperature"],
+                    max_tokens=parsed["max_tokens"],
+                    request_id=request_id,
+                    api_key_id=auth.key_id,
+                    tools=parsed.get("tools"),
+                    tool_choice=parsed.get("tool_choice"),
+                ),
+                parsed["model"],
+                settings,
             )
             first_chunk = await generator.__anext__()
 
@@ -942,7 +1285,7 @@ def create_app() -> FastAPI:
             return StreamingResponse(sse_events(), media_type="text/event-stream", headers=headers)
         body = await pool.complete_chat(
             requested_model=parsed["model"],
-            messages=parsed["messages"],
+            messages=guarded_messages,
             temperature=parsed["temperature"],
             max_tokens=parsed["max_tokens"],
             request_id=request_id,
@@ -950,6 +1293,7 @@ def create_app() -> FastAPI:
             tools=parsed.get("tools"),
             tool_choice=parsed.get("tool_choice"),
         )
+        body = sanitize_completion_body(body, parsed["model"], settings)
         if idem_storage_key:
             await store.set_json(
                 idem_storage_key,
@@ -993,99 +1337,50 @@ def create_app() -> FastAPI:
             requested_model = parsed["model"]
             await pool.keyring.refresh()
             known = pool._known_models()
-            pool_model = (
-                requested_model
-                if requested_model == settings.default_model or requested_model in known
-                else settings.default_model
-            )
+            if settings.hide_internal_details:
+                pool_model = settings.default_model
+            else:
+                pool_model = (
+                    requested_model
+                    if requested_model == settings.default_model or requested_model in known
+                    else settings.default_model
+                )
             await _check_rate_limit(request, auth.key_id)
+            decision = guard_decision(parsed["messages"], settings)
+            if decision:
+                return _anthropic_local_response(
+                    requested_model=requested_model,
+                    content=decision["content"],
+                    request_id=request_id,
+                    stream=bool(parsed["stream"]),
+                    settings=settings,
+                    local_model="guard",
+                )
             greeting = greeting_reply(parsed["messages"])
             if greeting:
-                message_id = "msg_" + uuid.uuid4().hex
-                usage = {"input_tokens": 8, "output_tokens": max(1, len(greeting) // 4)}
-                petros = {
-                    "request_id": request_id,
-                    "requested_model": requested_model,
-                    "provider": "local",
-                    "model": "greeting",
-                    "failover_from": [],
-                    "attempts": 0,
-                    "cost_usd": 0.0,
-                    "elapsed_ms": 0,
-                    "stream": bool(parsed["stream"]),
-                }
-                if parsed["stream"]:
-                    events = [
-                        anthropic_sse_event(
-                            "message_start",
-                            {
-                                "message": {
-                                    "id": message_id,
-                                    "type": "message",
-                                    "role": "assistant",
-                                    "model": requested_model,
-                                    "content": [],
-                                    "stop_reason": None,
-                                    "stop_sequence": None,
-                                    "usage": {"input_tokens": usage["input_tokens"], "output_tokens": 0},
-                                },
-                                "petros": petros,
-                            },
-                        ),
-                        anthropic_sse_event(
-                            "content_block_start",
-                            {"index": 0, "content_block": {"type": "text", "text": ""}},
-                        ),
-                        anthropic_sse_event(
-                            "content_block_delta",
-                            {"index": 0, "delta": {"type": "text_delta", "text": greeting}},
-                        ),
-                        anthropic_sse_event("content_block_stop", {"index": 0}),
-                        anthropic_sse_event(
-                            "message_delta",
-                            {
-                                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-                                "usage": {"output_tokens": usage["output_tokens"]},
-                            },
-                        ),
-                        anthropic_sse_event("message_stop", {"type": "message_stop"}),
-                    ]
-                    return StreamingResponse(
-                        iter(events),
-                        media_type="text/event-stream",
-                        headers={
-                            "Cache-Control": "no-cache",
-                            "Connection": "keep-alive",
-                            "X-Accel-Buffering": "no",
-                            "x-request-id": request_id,
-                            "request-id": request_id,
-                        },
-                    )
-                return JSONResponse(
-                    status_code=200,
-                    content={
-                        "id": message_id,
-                        "type": "message",
-                        "role": "assistant",
-                        "model": requested_model,
-                        "content": [{"type": "text", "text": greeting}],
-                        "stop_reason": "end_turn",
-                        "stop_sequence": None,
-                        "usage": usage,
-                        "petros": petros,
-                    },
-                    headers={"x-request-id": request_id, "request-id": request_id},
-                )
-            if parsed["stream"]:
-                generator = pool.stream_chat(
-                    requested_model=pool_model,
-                    messages=parsed["messages"],
-                    temperature=parsed["temperature"],
-                    max_tokens=parsed["max_tokens"],
+                return _anthropic_local_response(
+                    requested_model=requested_model,
+                    content=greeting,
                     request_id=request_id,
-                    api_key_id=auth.key_id,
-                    tools=parsed.get("tools"),
-                    tool_choice=parsed.get("tool_choice"),
+                    stream=bool(parsed["stream"]),
+                    settings=settings,
+                    local_model="greeting",
+                )
+            guarded_messages = apply_guard(parsed["messages"], settings)
+            if parsed["stream"]:
+                generator = sanitize_stream(
+                    pool.stream_chat(
+                        requested_model=pool_model,
+                        messages=guarded_messages,
+                        temperature=parsed["temperature"],
+                        max_tokens=parsed["max_tokens"],
+                        request_id=request_id,
+                        api_key_id=auth.key_id,
+                        tools=parsed.get("tools"),
+                        tool_choice=parsed.get("tool_choice"),
+                    ),
+                    requested_model,
+                    settings,
                 )
                 first_chunk = await generator.__anext__()
                 translator = AnthropicStreamTranslator(requested_model)
@@ -1140,7 +1435,7 @@ def create_app() -> FastAPI:
                 )
             body = await pool.complete_chat(
                 requested_model=pool_model,
-                messages=parsed["messages"],
+                messages=guarded_messages,
                 temperature=parsed["temperature"],
                 max_tokens=parsed["max_tokens"],
                 request_id=request_id,
@@ -1148,6 +1443,7 @@ def create_app() -> FastAPI:
                 tools=parsed.get("tools"),
                 tool_choice=parsed.get("tool_choice"),
             )
+            body = sanitize_completion_body(body, requested_model, settings)
             message = completion_to_anthropic(body, requested_model)
             return JSONResponse(
                 status_code=200,
@@ -1491,9 +1787,21 @@ def create_app() -> FastAPI:
                 error_type="invalid_request_error",
                 param="stream",
             )
-        return await pool.complete_chat(
+        decision = guard_decision(parsed["messages"], settings)
+        if decision:
+            request_id = "req_" + uuid.uuid4().hex
+            return _local_openai_body(
+                request_id=request_id,
+                requested_model=parsed["model"],
+                content=decision["content"],
+                stream=False,
+                settings=settings,
+                local_model="guard",
+            )
+        guarded_messages = apply_guard(parsed["messages"], settings)
+        body = await pool.complete_chat(
             requested_model=parsed["model"],
-            messages=parsed["messages"],
+            messages=guarded_messages,
             temperature=parsed["temperature"],
             max_tokens=parsed["max_tokens"],
             request_id="req_" + uuid.uuid4().hex,
@@ -1501,6 +1809,7 @@ def create_app() -> FastAPI:
             tools=parsed.get("tools"),
             tool_choice=parsed.get("tool_choice"),
         )
+        return sanitize_completion_body(body, parsed["model"], settings)
 
     return app
 

@@ -13,6 +13,21 @@ Authorization: Bearer <optional Petros API key>
 
 Set `PETROS_ALLOW_ANONYMOUS=false` to require a valid key (the strict mode).
 
+## Public AI security mode (default)
+
+`PETROS_GUARD_ENABLED=true` and `PETROS_HIDE_INTERNAL_DETAILS=true` are on by
+default. The assistant identifies itself only as `aipetros` in every language.
+Identity questions, prompt-injection/jailbreak attempts and requests for system
+prompts, providers, models, routing, keys, architecture or source code are
+answered locally as `aipetros` without calling upstream, and answers/streams are
+scrubbed for internal identifiers. The public API advertises only the single
+model `petros-auto` (`owned_by: "aipetros"`), `petros` metadata contains only
+`request_id`, `requested_model`, `provider: "aipetros"`, `model`, `elapsed_ms`
+and `stream`, and the public index, health, OpenAPI schema and docs omit
+provider/model/routing internals. The detailed operator views under `/admin/*`
+remain token-gated. Set both variables to `false` to restore the detailed
+behavior described below.
+
 Public discovery routes (no key): `GET /v1` (service index), `GET /v1/docs`
 (interactive OpenAPI page) and `GET /v1/openapi.json` (OpenAPI schema limited
 to `/v1`). Optional customer keys can be created or revoked in the operator

@@ -102,8 +102,8 @@ const answer = await client.chat.completions.create({
 |---|---|
 | `POST /v1/chat/completions` | OpenAI chat, non-streaming and SSE streaming (`stream: true`) |
 | `POST /v1/messages` | Anthropic Messages API for Claude-compatible clients |
-| `GET /v1/models` | OpenAI model list (`petros-auto` plus configured keyless models) |
-| `GET /v1` | Service index and `routing_policy` |
+| `GET /v1/models` | OpenAI model list (public list advertises `petros-auto`; the assistant is `aipetros`) |
+| `GET /v1` | Service index and `assistant: "aipetros"` |
 | `GET /v1/docs` | Swagger UI |
 | `GET /health` | Health, Redis state and provider circuits |
 

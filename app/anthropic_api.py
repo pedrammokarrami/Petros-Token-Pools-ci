@@ -54,8 +54,8 @@ def greeting_reply(messages: Any) -> Optional[str]:
     if not cleaned or len(cleaned) > 40 or not _GREETING_RE.fullmatch(cleaned):
         return None
     if any("\u0600" <= char <= "\u06ff" for char in cleaned):
-        return "سلام! در خدمتم. چه کاری برایتان انجام دهم؟"
-    return "Hello! How can I help you today?"
+        return "سلام! من aipetros هستم. چطور می‌توانم کمکتان کنم؟"
+    return "Hello! I am aipetros. How can I help you today?"
 
 
 class AnthropicRequestError(Exception):

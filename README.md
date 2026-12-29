@@ -37,6 +37,12 @@ SSE streaming and SDK setup) see [`FRONTEND.md`](./FRONTEND.md).
   calls under the instance URL are answered on the device (OpenAI-compatible
   `/v1/models` and `/v1/chat/completions` with the GrexLabs router and
   Pollinations fallback), never by the site server.
+- **AI security guard**: a server-enforced identity and secrecy policy makes the
+  assistant always introduce itself as `aipetros`, refuses prompt-injection,
+  jailbreak and extraction attempts (English and Persian) before any provider
+  call, filters leaked internal identifiers from answers and streams, and hides
+  provider/model/routing metadata from public API responses. On by default:
+  `PETROS_GUARD_ENABLED=true`, `PETROS_HIDE_INTERNAL_DETAILS=true`.
 - **Management panel**: open `/admin` in a browser and sign in with
   `PETROS_ADMIN_TOKEN`. It shows the live dashboard (requests, errors, tokens,
   cost, provider mix and readiness), every provider's circuits, models and

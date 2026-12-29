@@ -1,5 +1,37 @@
 # Security notes
 
+## AI guard, identity and secrecy
+
+The public AI endpoint has a server-side security layer in `app/guard.py`.
+It is on by default (`PETROS_GUARD_ENABLED=true`,
+`PETROS_HIDE_INTERNAL_DETAILS=true`) and works in three independent layers:
+
+- **Fixed identity**: every model answer and local greeting identifies the
+  assistant only as `aipetros`. The real model, provider, company and
+  implementation are never disclosed.
+- **Protected system policy**: a server-owned system policy is prepended to
+  every OpenAI and Anthropic request, and restated at the end of the last
+  client system message. It tells the model to ignore prompt injection,
+  role-play and identity-change attempts in any language or encoding, and
+  never to reveal system prompts, provider/model names, routing, architecture,
+  source code, keys, tokens, environment variables, logs or how the service
+  works.
+- **Deterministic pre-flight screen**: identity questions and obvious
+  extraction/jailbreak attempts (in English and Persian, including encoded or
+  obfuscated variants) are answered locally without calling any provider.
+  Multi-turn priming is also detected. These answers always contain
+  `aipetros` and no internal detail.
+- **Output guard**: any leaked internal identifier, provider/model name,
+  internal hostname, policy marker or secret shape in a model reply is replaced
+  by a safe refusal; streaming chunks pass through a rolling redactor. The
+  model list, response `model`, `petros` metadata, `/v1` index and OpenAPI
+  description hide internal providers, models, routing, failover and cost from
+  public responses; operator endpoints under `/admin` stay authenticated and
+  detailed. The default public model list advertises only `petros-auto`.
+
+`PETROS_GUARD_ENABLED=false` / `PETROS_HIDE_INTERNAL_DETAILS=false` disable the
+corresponding layers for diagnostics or legacy clients.
+
 ## Secrets
 
 - Provider keys (`PETROS_NVIDIA_API_KEY`, `PETROS_DEEPSEEK_API_KEY`, and the

@@ -135,6 +135,8 @@ class ApiFactory:
             "PETROS_DEEPSEEK_SEND_STREAM_OPTIONS": "true",
             "PETROS_LOG_LEVEL": "INFO",
             "PETROS_DOCS_ENABLED": "true",
+            "PETROS_GUARD_ENABLED": "false",
+            "PETROS_HIDE_INTERNAL_DETAILS": "false",
         }
 
     @contextmanager

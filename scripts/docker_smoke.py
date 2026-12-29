@@ -192,6 +192,8 @@ def main() -> int:
             "PETROS_REDIS_URL": "redis://redis:6379/0",
             "PETROS_REDIS_PREFIX": PREFIX,
             "PETROS_RATE_LIMIT_PER_MINUTE": "0",
+            "PETROS_GUARD_ENABLED": "false",
+            "PETROS_HIDE_INTERNAL_DETAILS": "false",
             # Fixture provider config only: the base points at a closed loopback
             # port so no external provider is called. The failure is a real
             # connection error recorded in the ledger.

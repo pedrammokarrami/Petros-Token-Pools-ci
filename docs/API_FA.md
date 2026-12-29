@@ -27,6 +27,10 @@ Authorization: Bearer <optional PETROS_API_KEY>
 - API اپراتور از هدر جداگانه‌ی `X-Admin-Token` استفاده می‌کند و کلید مشتری را قبول نمی‌کند.
 - CORS برای `/v1` به‌صورت پیش‌فرض `*` است (بدون کوکی)؛ با `PETROS_CORS_ORIGINS` می‌توان فهرست مبدأهای مجاز را محدود کرد. متدهای مجاز `GET`, `POST`, `OPTIONS` و هدرهای مجاز `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id` هستند.
 
+### حالت امنیتی عمومی (پیش‌فرض)
+
+`PETROS_GUARD_ENABLED=true` و `PETROS_HIDE_INTERNAL_DETAILS=true` به‌صورت پیش‌فرض فعال‌اند. دستیار در هر زبان و شرایطی فقط خود را `aipetros` معرفی می‌کند. پرسش‌های هویت، تلاش‌های prompt injection/jailbreak و درخواست پرامپت سیستم، ارائه‌دهنده، مدل، مسیریابی، کلید، معماری یا کد منبع، به‌صورت محلی و بدون تماس با بالادست پاسخ داده می‌شوند و پاسخ‌ها/استریم‌ها از شناسه‌های داخلی پاک می‌شوند. API عمومی فقط مدل `petros-auto` را اعلام می‌کند (`owned_by: "aipetros"`)، متادیتای `petros` فقط شامل `request_id`، `requested_model`، `provider: "aipetros"`، `model`، `elapsed_ms` و `stream` است و فهرست سرویس، `/health`، OpenAPI و مستندات عمومی جزئیات ارائه‌دهنده/مدل/مسیریابی را نشان نمی‌دهند. نماهای کامل اپراتور در `/admin/*` همچنان با توکن محافظت می‌شوند. برای برگشت به رفتار کامل توضیح‌داده‌شده در ادامه، هر دو متغیر را `false` کنید.
+
 ## ۲. شروع سریع با cURL
 
 ```bash

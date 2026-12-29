@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     port: int = Field(default_factory=lambda: int(os.environ.get("PORT", "8080") or 8080))
     log_level: str = "INFO"
     docs_enabled: bool = True
+    # -- AI security guard: protected identity, prompt-injection resistance
+    # and secrecy of internal details. On by default in production. ---------
+    guard_enabled: bool = True
+    hide_internal_details: bool = True
 
     # -- consumer authentication (standard Bearer API keys) --------------
     # The gateway is open by default: with allow_anonymous=true (the default)

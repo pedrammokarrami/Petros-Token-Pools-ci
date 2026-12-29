@@ -249,6 +249,8 @@ def server_env(
             "PETROS_ADMIN_TOKEN": admin_token,
             "PETROS_REDIS_URL": "",
             "PETROS_RATE_LIMIT_PER_MINUTE": "0",
+            "PETROS_GUARD_ENABLED": "false",
+            "PETROS_HIDE_INTERNAL_DETAILS": "false",
             "PETROS_NVIDIA_API_KEY": nvidia_key,
             "PETROS_DEEPSEEK_API_KEY": deepseek_key,
             "PETROS_DEEPSEEK_MODEL": deepseek_model,
